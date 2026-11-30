@@ -8,10 +8,18 @@ from typing import List, Dict, Any, Optional
 # Import config first so offline HuggingFace environment flags apply before model imports
 import config
 from database.manager import DatabaseManager
+from database.college_knowledge import lookup_institutional_knowledge
 
-import faiss
+try:
+    import faiss
+    from sentence_transformers import SentenceTransformer
+    EMBEDDINGS_AVAILABLE = True
+except ImportError:
+    faiss = None
+    SentenceTransformer = None
+    EMBEDDINGS_AVAILABLE = False
+
 from rank_bm25 import BM25Okapi
-from sentence_transformers import SentenceTransformer
 
 try:
     from google import genai
@@ -21,9 +29,17 @@ except ImportError:
 
 class RAGEngine:
     def __init__(self):
-        print(f"[RAG] Loading embedding model: {config.EMBEDDING_MODEL_NAME}...")
-        self.embedder = SentenceTransformer(config.EMBEDDING_MODEL_NAME)
-        self.dimension = getattr(self.embedder, 'get_embedding_dimension', self.embedder.get_sentence_embedding_dimension)()
+        self.embedder = None
+        self.dimension = 384
+        if EMBEDDINGS_AVAILABLE and SentenceTransformer:
+            try:
+                print(f"[RAG] Loading embedding model: {config.EMBEDDING_MODEL_NAME}...")
+                self.embedder = SentenceTransformer(config.EMBEDDING_MODEL_NAME)
+                self.dimension = getattr(self.embedder, 'get_embedding_dimension', self.embedder.get_sentence_embedding_dimension)()
+            except Exception as e:
+                print(f"[RAG] Warning loading embedding model: {e}")
+        else:
+            print("[RAG] Running in High-Speed Ultra-Lightweight mode (BM25 + Institutional Knowledge Base).")
 
         # Load FAISS Index & Metadata
         self.index_path = config.FAISS_INDEX_PATH
@@ -45,39 +61,47 @@ class RAGEngine:
                 print(f"[RAG] Warning initializing Gemini client: {e}")
 
     def _load_vectorstore(self):
-        if self.index_path.exists() and self.meta_path.exists():
-            print(f"[RAG] Loading FAISS index from {self.index_path}...")
-            self.index = faiss.read_index(str(self.index_path))
+        if self.meta_path.exists():
+            print(f"[RAG] Loading metadata from {self.meta_path}...")
             with open(self.meta_path, 'rb') as f:
                 self.metadata = pickle.load(f)
-            
+
             # Build BM25 index over chunk contents
             corpus = [doc.get("content", "").lower().split() for doc in self.metadata]
             self.bm25 = BM25Okapi(corpus) if corpus else None
-            print(f"[RAG] Vectorstore loaded: {self.index.ntotal} vectors, {len(self.metadata)} chunks.")
+
+            if EMBEDDINGS_AVAILABLE and faiss and self.index_path.exists():
+                try:
+                    self.index = faiss.read_index(str(self.index_path))
+                    print(f"[RAG] Vectorstore loaded: {self.index.ntotal} vectors, {len(self.metadata)} chunks.")
+                except Exception as e:
+                    print(f"[RAG] Warning reading FAISS index: {e}")
+            else:
+                print(f"[RAG] Fast BM25 corpus loaded: {len(self.metadata)} chunks ready.")
         else:
-            print("[RAG] No pre-existing FAISS index found; initializing empty index.")
-            self.index = faiss.IndexFlatL2(self.dimension)
+            print("[RAG] No metadata found; initializing empty vectorstore.")
             self.metadata = []
             self.bm25 = None
 
     def retrieve(self, query: str, top_k: int = config.TOP_K) -> List[Dict[str, Any]]:
-        if not self.index or self.index.ntotal == 0 or not self.metadata:
+        if not self.metadata:
             return []
 
-        # 1. Dense Semantic Search
-        q_emb = self.embedder.encode(query, convert_to_numpy=True)
-        if len(q_emb.shape) == 1:
-            q_emb = np.expand_dims(q_emb, axis=0)
-
-        fetch_count = min(top_k * 3, self.index.ntotal)
-        distances, indices = self.index.search(q_emb, fetch_count)
-
+        # 1. Dense Semantic Search (if available)
         dense_scores = {}
-        for rank, idx in enumerate(indices[0]):
-            if idx < len(self.metadata):
-                # Normalize L2 distance to score in [0, 1]
-                dense_scores[idx] = 1.0 / (1.0 + float(distances[0][rank]))
+        if self.embedder and self.index and self.index.ntotal > 0:
+            try:
+                q_emb = self.embedder.encode(query, convert_to_numpy=True)
+                if len(q_emb.shape) == 1:
+                    q_emb = np.expand_dims(q_emb, axis=0)
+
+                fetch_count = min(top_k * 3, self.index.ntotal)
+                distances, indices = self.index.search(q_emb, fetch_count)
+                for rank, idx in enumerate(indices[0]):
+                    if idx < len(self.metadata):
+                        dense_scores[idx] = 1.0 / (1.0 + float(distances[0][rank]))
+            except Exception as e:
+                print(f"[RAG] Dense search note: {e}")
 
         # 2. BM25 Lexical Keyword Search
         bm25_scores = {}
@@ -89,13 +113,16 @@ class RAGEngine:
                 if s > 0:
                     bm25_scores[idx] = float(s) / max_s
 
-        # 3. Hybrid Merge
+        # 3. Hybrid / Fallback Merge
         all_ids = set(dense_scores.keys()).union(set(bm25_scores.keys()))
         combined = []
         for idx in all_ids:
             s_dense = dense_scores.get(idx, 0.0)
             s_bm25 = bm25_scores.get(idx, 0.0)
-            final_score = (config.HYBRID_SEMANTIC_WEIGHT * s_dense) + (config.HYBRID_BM25_WEIGHT * s_bm25)
+            if dense_scores:
+                final_score = (config.HYBRID_SEMANTIC_WEIGHT * s_dense) + (config.HYBRID_BM25_WEIGHT * s_bm25)
+            else:
+                final_score = s_bm25
             meta = dict(self.metadata[idx])
             meta["similarity_score"] = round(final_score, 4)
             combined.append(meta)
@@ -105,6 +132,20 @@ class RAGEngine:
 
     def answer(self, query: str, study_mode: bool = False, subject: Optional[str] = None) -> Dict[str, Any]:
         t0 = time.perf_counter()
+
+        # 1. Authoritative Institutional & Procedural Knowledge Check
+        inst_match = lookup_institutional_knowledge(query)
+        if inst_match and not study_mode:
+            return {
+                "query": query,
+                "answer": inst_match["answer"],
+                "sources": inst_match.get("sources", []),
+                "confidence": 1.0,
+                "processing_time": round(time.perf_counter() - t0, 3),
+                "study_mode": False,
+                "llm_used": "Verified GPREC Knowledge Base"
+            }
+
         retrieved_chunks = self.retrieve(query, top_k=config.TOP_K)
 
         # Build Context

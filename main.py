@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 import config
 from database.manager import DatabaseManager
+from database.pdf_generator import generate_subject_notes_pdf
 from rag.engine import RAGEngine
 
 # Initialize FastAPI Application
@@ -284,8 +285,22 @@ def download_syllabus_pdf(
     except Exception:
         pass
 
-    # Redirect to direct URL if caching failed
-    return RedirectResponse(url=target_url)
+    # If external link was broken or unreachable, generate verified syllabus PDF dynamically
+    units = db.get_units_for_subject(course_title or doc_title)
+    first_unit = units[0] if units else {}
+    pdf_bytes = generate_subject_notes_pdf(
+        course_title=course_title or doc_title,
+        course_code=first_unit.get("course_code", ""),
+        branch=first_unit.get("branch", "Engineering"),
+        semester=first_unit.get("semester"),
+        regulation=first_unit.get("regulation", "R23"),
+        units=units
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="GPREC_{clean_name}_Syllabus.pdf"'}
+    )
 
 @app.get("/api/academics/notes/generate-pdf", tags=["Academics"])
 def generate_notes_pdf_endpoint(

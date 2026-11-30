@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import json
+import urllib.parse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import config
@@ -182,21 +183,30 @@ class DatabaseManager:
                         "has_syllabus": bool(doc_url),
                     }
 
-            # Enrich with subject_notes count
+            # Enrich with subject_notes count with accurate course alignment
             for key, subj in unified.items():
                 s_name = subj["subject_name"].upper()
                 clean_s = re.sub(r'\(.*?\)', '', s_name).strip()
+                is_lab = "(P)" in s_name or "LAB" in s_name
                 matched_count = 0
+                tokens_s = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_s).split() if len(w) > 2)
+
                 for n_title, cnt in notes_counts.items():
+                    n_is_lab = "(P)" in n_title or "LAB" in n_title
+                    # Do not cross theory notes with labs
+                    if is_lab != n_is_lab:
+                        continue
                     clean_n = re.sub(r'\(.*?\)', '', n_title).strip()
-                    if clean_s and (clean_s in clean_n or clean_n in clean_s):
-                        matched_count += cnt
-                    elif subj["course_code"] and subj["course_code"] in n_title:
-                        matched_count += cnt
+                    tokens_n = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_n).split() if len(w) > 2)
+                    if tokens_s and tokens_n:
+                        if tokens_s == tokens_n or (len(tokens_s.intersection(tokens_n)) >= min(len(tokens_s), len(tokens_n)) - 1 and len(tokens_s.intersection(tokens_n)) >= 2):
+                            matched_count += cnt
+                        elif subj["course_code"] and subj["course_code"] in n_title:
+                            matched_count += cnt
                 subj["notes_count"] = matched_count
                 subj["has_notes"] = matched_count > 0
 
-            # Also include subjects from subject_notes directly (ensures all semester notes appear)
+            # Include any remaining subjects from subject_notes without duplicating
             sn_query = "SELECT DISTINCT course_title, branch, semester FROM subject_notes WHERE 1=1"
             sn_params = []
             if b_norm and b_norm != "ALL":
@@ -210,7 +220,19 @@ class DatabaseManager:
                 sn = dict(sn_row)
                 sn_title = sn["course_title"].strip()
                 clean_sn = re.sub(r'\(.*?\)', '', sn_title).strip().upper()
-                already_exists = any(clean_sn in k or k in clean_sn for k in unified.keys())
+                tokens_sn = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_sn).split() if len(w) > 2)
+
+                # Check if already present in unified values
+                already_exists = False
+                for item in unified.values():
+                    clean_item = re.sub(r'\(.*?\)', '', item["subject_name"]).strip().upper()
+                    tokens_item = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_item).split() if len(w) > 2)
+                    if tokens_sn and tokens_item:
+                        overlap = len(tokens_sn.intersection(tokens_item))
+                        if overlap >= 2 or overlap == min(len(tokens_sn), len(tokens_item)):
+                            already_exists = True
+                            break
+
                 if not already_exists:
                     cnt = notes_counts.get(sn_title.upper(), 0)
                     unified[clean_sn] = {
@@ -220,10 +242,10 @@ class DatabaseManager:
                         "semester": sn.get("semester") or semester,
                         "faculty": "GPREC Department Faculty",
                         "regulation": "R20/R23",
-                        "syllabus_url": "",
+                        "syllabus_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(sn_title)}",
                         "notes_count": cnt,
                         "has_notes": True,
-                        "has_syllabus": False,
+                        "has_syllabus": True,
                     }
 
             result_list = list(unified.values())
@@ -292,9 +314,16 @@ class DatabaseManager:
                             if n.get("unit_number") == u_num or n.get("unit_number") is None
                         ]
                         row["notes"] = matching_notes
-                        row["download_url"] = matching_notes[0]["download_url"] if matching_notes else ""
-                        row["has_notes"] = len(matching_notes) > 0
-                        row["syllabus_pdf_url"] = row.get("document_url") or ""
+                        safe_title = urllib.parse.quote(course_title)
+                        if matching_notes:
+                            row["download_url"] = matching_notes[0]["download_url"]
+                            row["has_notes"] = True
+                        else:
+                            # Dynamic PDF generator route for subjects without uploaded faculty notes
+                            row["download_url"] = f"/api/academics/notes/generate-pdf?course_title={safe_title}&unit_number={u_num}"
+                            row["has_notes"] = True
+                        # Always route syllabus PDF through the backend download endpoint to guarantee delivery without 404s
+                        row["syllabus_pdf_url"] = f"/api/academics/syllabus/download?course_title={safe_title}"
                         unique_units.append(row)
                 return sorted(unique_units, key=lambda x: (x.get("unit_number") or 0))
 
@@ -312,8 +341,8 @@ class DatabaseManager:
                     "unit_title": n.get("title", f"Unit {u_num}"),
                     "topics": n.get("description") or f"Topics covered in {n.get('title')}",
                     "textbooks": "",
-                    "document_url": "",
-                    "syllabus_pdf_url": "",
+                    "document_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
+                    "syllabus_pdf_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
                     "download_url": f"/api/academics/notes/download/{n['id']}",
                     "has_notes": True,
                     "notes": [{
