@@ -353,7 +353,8 @@ def generate_notes_pdf_endpoint(
     regulation = first_unit.get("regulation") or "R23"
 
     # Fetch any relevant formula knowledge from engine if present
-    formula_notes = getattr(rag, "MATH_FORMULA_KNOWLEDGE", {}).get(course_title.lower(), "")
+    rag_inst = get_rag()
+    formula_notes = getattr(rag_inst, "MATH_FORMULA_KNOWLEDGE", {}).get(course_title.lower(), "")
 
     clean_filename = re.sub(r'[^a-zA-Z0-9_\-]', '_', course_title).strip('_')
     if unit_number is not None:
