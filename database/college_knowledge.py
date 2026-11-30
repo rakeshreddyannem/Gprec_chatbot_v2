@@ -152,31 +152,37 @@ CAMPUS_LOCATIONS = {
         "title": "Department of Electronics & Communication Engineering (ECE)",
         "block": "Block-2 (ECE & EEE Academic Complex), 1st & 2nd Floors",
         "description": "Houses HOD chamber, departmental faculty rooms, Communication Systems Lab, VLSI Design Lab, DSP & Microprocessors Lab, and Embedded Systems Lab.",
-        "maps_url": "https://www.google.com/maps/search/?api=1&query=GPREC+Kurnool+ECE+Department"
+        "maps_url": "https://maps.app.goo.gl/CUaYC9XkaEWAzmEm6"
     },
     "cse": {
-        "title": "Department of Computer Science & Engineering (CSE / CST / CSM / CSD / CSBS)",
+        "title": "Department of Computer Science & Engineering (CSE / CST / CSD / CSBS)",
         "block": "Silver Jubilee Block / CSE Block (Block-4), Ground, 1st & 2nd Floors",
-        "description": "Houses CSE HOD chamber, AI & Machine Learning Labs, High-Performance Computing Lab, Cloud & IoT Lab, and Software Engineering Labs.",
-        "maps_url": "https://www.google.com/maps/search/?api=1&query=GPREC+Kurnool+CSE+Block"
+        "description": "Houses CSE HOD chamber, High-Performance Computing Lab, Cloud & IoT Lab, and Advanced Software Engineering Labs.",
+        "maps_url": "https://maps.app.goo.gl/5Fn8yLFC9zUTcc8bA"
+    },
+    "csm": {
+        "title": "Department of CSE - Artificial Intelligence & Machine Learning (CSM)",
+        "block": "Silver Jubilee Block (Block-4), AI & Deep Learning Wing",
+        "description": "Houses CSM departmental laboratories, GPU Computing Workstations, and Generative AI research centers.",
+        "maps_url": "https://maps.app.goo.gl/6KLeRBvZ84eSB4xQ9"
     },
     "eee": {
         "title": "Department of Electrical & Electronics Engineering (EEE)",
         "block": "Block-2 (East Wing), Ground & 1st Floor",
         "description": "Houses EEE HOD chamber, Electrical Machines Lab, Power Systems Simulation Lab, Power Electronics & Drives Lab, and Control Systems Lab.",
-        "maps_url": "https://www.google.com/maps/search/?api=1&query=GPREC+Kurnool+EEE+Block"
+        "maps_url": "https://maps.app.goo.gl/R9PGXKToctVA69696"
     },
     "mech": {
         "title": "Department of Mechanical Engineering (ME)",
         "block": "Block-3 & Heavy Machinery / Central Workshop Complex",
         "description": "Houses Mechanical HOD chamber, CAD/CAM Center, Thermal Engineering Lab, Heat Transfer Lab, Metrology Lab, Machine Tools Workshop, and Foundry/Welding Shop.",
-        "maps_url": "https://www.google.com/maps/search/?api=1&query=GPREC+Kurnool+Mechanical+Department"
+        "maps_url": "https://maps.app.goo.gl/m4ANRbcDRkD4sJYYA"
     },
     "civil": {
         "title": "Department of Civil Engineering (CE)",
         "block": "Block-1 (Civil Engineering Block), Ground & 1st Floor",
         "description": "Houses Civil HOD chamber, Strength of Materials Lab, Surveying Lab, Geotechnical Engineering Lab, Concrete Technology Lab, and Environmental Engineering Lab.",
-        "maps_url": "https://www.google.com/maps/search/?api=1&query=GPREC+Kurnool+Civil+Block"
+        "maps_url": "https://maps.app.goo.gl/DVgekvP6GcJq14n98"
     },
     "admin": {
         "title": "Administrative Block & Principal Office",
@@ -292,8 +298,17 @@ def lookup_institutional_knowledge(query: str) -> Optional[Dict[str, Any]]:
     # --- Query: Location / Department Block Navigation ---
     if any(k in q for k in ["where", "location", "find", "locate", "situated", "which block", "directions", "map"]):
         target = None
-        for key in ["ece", "cse", "eee", "mech", "civil", "admin", "library", "tpo", "exam_cell", "auditorium"]:
-            if key in q or (key == "mech" and "mechanical" in q) or (key == "civil" and "ce" in q) or (key == "library" and "book" in q) or (key == "tpo" and "placement" in q):
+        for key in ["csm", "ece", "cse", "eee", "mech", "civil", "admin", "library", "tpo", "exam_cell", "auditorium"]:
+            if (
+                key in q or
+                (key == "csm" and ("ai" in q or "aiml" in q)) or
+                (key == "cse" and ("cst" in q or "csd" in q or "csbs" in q or "computer" in q)) or
+                (key == "mech" and "mechanical" in q) or
+                (key == "civil" and ("ce department" in q or "civil" in q)) or
+                (key == "eee" and "electrical" in q) or
+                (key == "library" and "book" in q) or
+                (key == "tpo" and "placement" in q)
+            ):
                 target = CAMPUS_LOCATIONS.get(key)
                 break
 
