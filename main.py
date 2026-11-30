@@ -49,6 +49,14 @@ app.add_middleware(
 db = DatabaseManager()
 rag = RAGEngine()
 
+@app.on_event("startup")
+def startup_event():
+    try:
+        from database.populate_curriculum import seed_database
+        seed_database(config.DB_PATH)
+    except Exception as e:
+        print(f"Curriculum seed note: {e}")
+
 # -----------------------------------------------------------------------------
 # Request & Response Schemas
 # -----------------------------------------------------------------------------
