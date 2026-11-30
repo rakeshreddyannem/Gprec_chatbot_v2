@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 import config
 from database.manager import DatabaseManager
 from database.pdf_generator import generate_subject_notes_pdf
-from rag.engine import RAGEngine
 
 # Initialize FastAPI Application
 app = FastAPI(
@@ -45,9 +44,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize Database & RAG Engine
+# Initialize Database
 db = DatabaseManager()
-rag = RAGEngine()
+_rag = None
+
+def get_rag():
+    global _rag
+    if _rag is None:
+        from rag.engine import RAGEngine
+        _rag = RAGEngine()
+    return _rag
 
 @app.on_event("startup")
 def startup_event():
@@ -56,6 +62,16 @@ def startup_event():
         seed_database(config.DB_PATH)
     except Exception as e:
         print(f"Curriculum seed note: {e}")
+
+    # Warm up RAG in a background thread so the server binds to the port in 0.1s
+    import threading
+    def warmup():
+        try:
+            get_rag()
+            print("[STARTUP] RAG Engine warmed up successfully.")
+        except Exception as e:
+            print(f"[STARTUP] RAG warmup note: {e}")
+    threading.Thread(target=warmup, daemon=True).start()
 
 # -----------------------------------------------------------------------------
 # Request & Response Schemas
@@ -110,24 +126,28 @@ def root():
         ]
     }
 
+@app.get("/health", tags=["General"])
 @app.get("/api/health", response_model=HealthResponse, tags=["General"])
 def get_health():
     stats = db.get_stats()
+    vec_dim = _rag.dimension if _rag is not None else 384
     return HealthResponse(
         status="online",
         total_notices=stats["total_notices"],
         total_pages=stats["total_pages"],
         total_deadlines=stats["total_deadlines"],
-        vector_dimension=rag.dimension,
+        vector_dimension=vec_dim,
         llm_provider=config.LLM_PROVIDER
     )
 
 @app.post("/api/chat", response_model=ChatResponse, tags=["AI Assistant"])
+@app.post("/api/v1/chat", response_model=ChatResponse, tags=["AI Assistant"])
 def chat(request: ChatRequest):
     if not request.message.strip():
         raise HTTPException(status_code=400, detail="Query message cannot be empty.")
     
-    result = rag.answer(request.message, study_mode=request.study_mode, subject=request.subject)
+    rag_engine = get_rag()
+    result = rag_engine.answer(request.message, study_mode=request.study_mode, subject=request.subject)
     return ChatResponse(
         query=result["query"],
         answer=result["answer"],
