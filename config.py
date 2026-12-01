@@ -37,9 +37,7 @@ DB_PATH = DATA_DIR / "gprec_knowledge.db"
 VECTORSTORE_DIR = DATA_DIR / "vectorstore"
 FAISS_INDEX_PATH = VECTORSTORE_DIR / "faiss_index.bin"
 FAISS_METADATA_PATH = VECTORSTORE_DIR / "metadata.pkl"
-
-_ensure_decompressed(DB_PATH)
-_ensure_decompressed(FAISS_METADATA_PATH)
+RAG_FTS_PATH = VECTORSTORE_DIR / "rag_fts.db"
 
 # Retrieval parameters
 TOP_K = 10
@@ -48,10 +46,19 @@ HYBRID_BM25_WEIGHT = 0.3
 EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
 LIGHTWEIGHT_RAG = os.getenv("LIGHTWEIGHT_RAG", "0") == "1"
 
+_ensure_decompressed(DB_PATH)
+_ensure_decompressed(RAG_FTS_PATH)
+if not LIGHTWEIGHT_RAG or not RAG_FTS_PATH.exists():
+    _ensure_decompressed(FAISS_METADATA_PATH)
+
 # LLM parameters
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-2-9b-it:free")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+
+LLM_PROVIDER = os.getenv(
+    "LLM_PROVIDER",
+    "openrouter" if (OPENROUTER_API_KEY and not GEMINI_API_KEY) else "gemini",
+)

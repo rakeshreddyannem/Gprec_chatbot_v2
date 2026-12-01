@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 data/gprec_knowledge.db
 data/vectorstore/metadata.pkl
+data/vectorstore/rag_fts.db

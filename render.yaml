@@ -14,3 +14,5 @@ services:
         value: openrouter/free
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: LIGHTWEIGHT_RAG
+        value: "1"

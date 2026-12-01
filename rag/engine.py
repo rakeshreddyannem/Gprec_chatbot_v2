@@ -1,10 +1,16 @@
 import os
 import re
+import sqlite3
 import time
 import pickle
-import numpy as np
 import requests
+from pathlib import Path
 from typing import List, Dict, Any, Optional
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 # Import config first so offline HuggingFace environment flags apply before model imports
 import config
@@ -16,16 +22,21 @@ from database.college_knowledge import (
     CAMPUS_LOCATIONS,
 )
 
-try:
-    import faiss
-    from sentence_transformers import SentenceTransformer
-    EMBEDDINGS_AVAILABLE = True
-except ImportError:
-    faiss = None
-    SentenceTransformer = None
-    EMBEDDINGS_AVAILABLE = False
+EMBEDDINGS_AVAILABLE = False
+faiss = None
+SentenceTransformer = None
+if not getattr(config, "LIGHTWEIGHT_RAG", False):
+    try:
+        import faiss
+        from sentence_transformers import SentenceTransformer
+        EMBEDDINGS_AVAILABLE = True
+    except ImportError:
+        pass
 
-from rank_bm25 import BM25Okapi
+try:
+    from rank_bm25 import BM25Okapi
+except ImportError:
+    BM25Okapi = None
 
 try:
     from google import genai
@@ -69,12 +80,14 @@ class RAGEngine:
         else:
             print("[RAG] Running in High-Speed Ultra-Lightweight mode (BM25 + Institutional Knowledge Base).")
 
-        # Load FAISS Index & Metadata
+        # Load FAISS Index & Metadata (or disk-backed SQLite FTS5 in low-RAM lightweight mode)
         self.index_path = config.FAISS_INDEX_PATH
         self.meta_path = config.FAISS_METADATA_PATH
+        self.fts_path = Path(getattr(config, "RAG_FTS_PATH", config.VECTORSTORE_DIR / "rag_fts.db"))
         self.index = None
         self.metadata = []
         self.bm25 = None
+        self.use_fts = False
         self._load_vectorstore()
 
         # Database manager for direct academic and subject notes retrieval
@@ -97,14 +110,22 @@ class RAGEngine:
                     print(f"[RAG] Warning initializing legacy Gemini client: {e}")
 
     def _load_vectorstore(self):
+        # In cloud / lightweight mode (or when sentence-transformers/faiss aren't installed),
+        # query disk-backed SQLite FTS5 directly to keep container RAM < 100 MB.
+        if (not self.embedder or not EMBEDDINGS_AVAILABLE or getattr(config, "LIGHTWEIGHT_RAG", False)) and self.fts_path.exists():
+            self.use_fts = True
+            print(f"[RAG] Running in Low-RAM SQLite FTS5 mode ({self.fts_path.name}).")
+            return
+
         if self.meta_path.exists():
             print(f"[RAG] Loading metadata from {self.meta_path}...")
             with open(self.meta_path, 'rb') as f:
                 self.metadata = pickle.load(f)
 
             # Build BM25 index over chunk contents
-            corpus = [doc.get("content", "").lower().split() for doc in self.metadata]
-            self.bm25 = BM25Okapi(corpus) if corpus else None
+            if BM25Okapi:
+                corpus = [doc.get("content", "").lower().split() for doc in self.metadata]
+                self.bm25 = BM25Okapi(corpus) if corpus else None
 
             if EMBEDDINGS_AVAILABLE and faiss and self.index_path.exists():
                 try:
@@ -119,7 +140,53 @@ class RAGEngine:
             self.metadata = []
             self.bm25 = None
 
+    def _retrieve_fts(self, query: str, top_k: int) -> List[Dict[str, Any]]:
+        """Query the disk-backed SQLite FTS5 index with BM25 ranking."""
+        stopwords = {"the", "is", "are", "was", "were", "in", "on", "at", "of", "to", "for", "and", "or", "a", "an", "what", "how", "when", "where", "who", "tell", "me", "about"}
+        raw_tokens = re.findall(r'[a-zA-Z0-9]+', query.lower())
+        tokens = [t for t in raw_tokens if len(t) >= 2 and t not in stopwords]
+        if not tokens:
+            tokens = [t for t in raw_tokens if t]
+        if not tokens:
+            return []
+
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:10])
+        conn = sqlite3.connect(str(self.fts_path), timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(
+                """
+                SELECT c.chunk_id, c.source_url, c.title, c.category, c.department,
+                       c.published_date, c.content, bm25(chunks_fts) AS rank_score
+                FROM chunks_fts
+                JOIN chunks c ON chunks_fts.rowid = c.id
+                WHERE chunks_fts MATCH ?
+                ORDER BY rank_score ASC
+                LIMIT ?
+                """,
+                (fts_query, top_k),
+            ).fetchall()
+        except Exception as e:
+            print(f"[RAG] FTS5 search note: {e}")
+            return []
+        finally:
+            conn.close()
+
+        if not rows:
+            return []
+        max_abs = max(abs(float(r["rank_score"] or 0.0)) for r in rows) or 1.0
+        results = []
+        for r in rows:
+            item = dict(r)
+            raw_rank = abs(float(item.pop("rank_score", 0.0) or 0.0))
+            item["similarity_score"] = round(min(1.0, raw_rank / max_abs), 4)
+            results.append(item)
+        return results
+
     def retrieve(self, query: str, top_k: int = config.TOP_K) -> List[Dict[str, Any]]:
+        if self.use_fts:
+            return self._retrieve_fts(query, top_k)
+
         if not self.metadata:
             return []
 
