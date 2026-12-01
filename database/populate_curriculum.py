@@ -7,10 +7,21 @@ Semesters: 1 through 8
 import sqlite3
 from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parent
 DB_PATHS = [
-    Path("backend/data/gprec_knowledge.db"),
-    Path("github_backend/data/gprec_knowledge.db")
+    BASE_DIR / "data" / "gprec_knowledge.db",
 ]
+
+# Official timetable-verified (branch, semester) pairs from timetables/ folder.
+# Remaining semesters and branches are preserved as-is.
+TIMETABLE_VERIFIED_SEMS = {
+    ("CE", 3), ("CE", 5), ("CE", 7),
+    ("CSE", 3), ("CSE", 5), ("CSE", 7),
+    ("CSM", 3), ("CSM", 5), ("CSM", 7),
+    ("ECE", 3), ("ECE", 5), ("ECE", 7),
+    ("EEE", 3), ("EEE", 5), ("EEE", 7),
+    ("ME", 3), ("ME", 5), ("ME", 7),
+}
 
 CURRICULUM = {
     "CSE": {
@@ -33,13 +44,15 @@ CURRICULUM = {
             ("23PH202", "Engineering Physics Laboratory", "Basic Science", "1.5", "Dr. K. Sivarama Krishna"),
         ],
         3: [
-            ("23CS301", "Discrete Mathematics & Graph Theory", "Basic Science", "3", "Dr. K. Madhavi"),
-            ("23CS302", "Database Management Systems", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CS303", "Object Oriented Programming through Java", "Professional Core", "3", "Dr. K. Govinda Rajulu"),
-            ("23CS304", "Computer Organization & Architecture", "Professional Core", "3", "Dr. P. Chenna Reddy"),
-            ("23HS301", "Managerial Economics & Financial Analysis", "Humanities", "2", "Prof. K. Rama Krishna"),
-            ("23CS305", "Database Management Systems Lab", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
-            ("23CS306", "Java Programming Laboratory", "Professional Core", "1.5", "Dr. K. Govinda Rajulu"),
+            ("HSM202", "Managerial Economics & Financial Analysis (MEFA)", "Humanities", "2", "Dr. K. Nagaiah"),
+            ("BS203", "Discrete Mathematics and Graph Theory (DMGT)", "Basic Science", "3", "Smt. D. Sowmya"),
+            ("CS201", "Digital Logic and Computer Organization (DLCO)", "Core Theory", "3", "D. Rohini"),
+            ("CS202", "Advanced Data Structures & Algorithm Analysis (ADSA)", "Core Theory", "3", "Dr. C. Sreedhar"),
+            ("CS205", "Object Oriented Programming through Java (OOPJ)", "Core Theory", "3", "Dr. K. V. Rameswara Reddy"),
+            ("MC103", "Soft Skills (SS)", "Skill Enhancement", "1.5", "Smt. K. Swarna"),
+            ("MC101", "Environmental Science (ES)", "Mandatory", "0", "Dr. G. Ujwala"),
+            ("CS206", "Advanced Data Structures & Algorithm Analysis Lab (ADSA(P))", "Laboratory", "1.5", "Dr. C. Sreedhar, Dr. M. Veeresha, Dr. K. Kavitha"),
+            ("CS207", "Object Oriented Programming through Java Lab (OOPJ(P))", "Laboratory", "1.5", "Dr. K. V. Rameswara Reddy, Smt. M. Haritha, Dr. B. Thimma Reddy, Ms. H. Lahari Bai, Smt. K. Gayatri, Smt. B. Gayatry, Smt. Y. Supriya Reddy"),
         ],
         4: [
             ("23CS401", "Design & Analysis of Algorithms", "Professional Core", "3", "Dr. M. Sundara Rao"),
@@ -51,13 +64,16 @@ CURRICULUM = {
             ("23CS406", "Operating Systems & Linux Lab", "Professional Core", "1.5", "Dr. P. Chenna Reddy"),
         ],
         5: [
-            ("23CS501", "Compiler Design & Code Optimization", "Professional Core", "3", "Dr. K. Govinda Rajulu"),
-            ("23CS502", "Artificial Intelligence & Machine Learning", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CS503", "Computer Networks & Protocol Engineering", "Professional Core", "3", "Prof. V. Naga Bhaskar"),
-            ("23CS504", "Web Technologies & Full Stack Development", "Professional Core", "3", "Dr. P. Chenna Reddy"),
-            ("23CS505", "Data Mining & Data Warehousing (PE-I)", "Professional Elective", "3", "Dr. N. Kasiviswanadh"),
-            ("23CS506", "Web Technologies & Full Stack Lab", "Professional Core", "1.5", "Dr. P. Chenna Reddy"),
-            ("23CS507", "AI & Machine Learning Laboratory", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
+            ("CS304", "Introduction to Artificial Intelligence (IAI)", "Core Theory", "3", "Sri. C. V. Chakradhar"),
+            ("CS302", "Computer Networks (CN)", "Core Theory", "3", "Dr. L. Sudha Rani"),
+            ("CS301", "Automata Theory and Compiler Design (ATCD)", "Core Theory", "3", "Dr. K. Ishthaq Ahamed"),
+            ("BS301", "Introduction to Quantum Technologies and Applications (IQTA)", "Basic Science", "3", "Dr. S. Sailaja"),
+            ("CS305", "Object Oriented Analysis and Design (OOAD) (PE-1)", "Professional Elective", "3", "Smt. M. Dhana Lakshmi"),
+            ("MC106", "Technical Paper Writing & IPR (TPW&IPR)", "Mandatory", "0", "Dr. M. Veeresha"),
+            ("CS303", "Full Stack Development-1 (FSD-1)", "Core Theory", "2", "Sri. M. Raghavendra Reddy"),
+            ("CS307", "Introduction to Artificial Intelligence Lab (IAI(P))", "Laboratory", "1.5", "Sri. C. V. Chakradhar, Ms. H. Lahari Bai, Dr. M. Veeresha"),
+            ("CS306", "Computer Network Lab (CN(P))", "Laboratory", "1.5", "Dr. L. Sudha Rani, Smt. P. Sunanda, Sri. M. Shashidhar"),
+            ("CS308", "Full Stack Development-1 Lab (FSD-1)", "Laboratory", "1.5", "Sri. M. Raghavendra Reddy, Smt. P. Sri Lakshmi, Sri. B. Mohana Krishna"),
         ],
         6: [
             ("23CS601", "Cryptography & Network Security", "Professional Core", "3", "Prof. V. Naga Bhaskar"),
@@ -69,13 +85,16 @@ CURRICULUM = {
             ("23CS606", "Network Security & Penetration Testing Lab", "Professional Core", "1.5", "Prof. V. Naga Bhaskar"),
         ],
         7: [
-            ("23CS701", "Deep Learning & Neural Networks", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CS702", "Internet of Things (IoT) & Smart Applications", "Professional Core", "3", "Dr. P. Chenna Reddy"),
-            ("23CS703", "Blockchain Technologies & Decentralized Apps (PE-III)", "Professional Elective", "3", "Dr. K. Govinda Rajulu"),
-            ("23CS704", "Quantum Computing Fundamentals (PE-IV)", "Professional Elective", "3", "Dr. K. S. Reddy"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23CS705", "Deep Learning & IoT Laboratory", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
-            ("23CS706", "Summer Internship / Industry Project Phase-I", "Project", "2", "Department Evaluation Committee"),
+            ("CS402", "Deep Learning (DL)", "Core Theory", "3", "Dr. T. Murali Krishna"),
+            ("HSM401", "Management Science (MS)", "Management", "3", "Dr. Chitra Rekha"),
+            ("CS401", "Agile Methodologies (AM)", "Core Theory", "3", "Sri. M. Anand"),
+            ("CS404", "Software Architecture and Design Patterns (SADP)", "Core Theory", "3", "Smt. D. L. N. Prasunna"),
+            ("OE-III", "Open Elective - III", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-IV", "Open Elective - IV", "Open Elective", "3", "GPREC Department Faculty"),
+            ("CS403", "Prompt Engineering (PE)", "Professional Elective", "3", "Smt. K. Sirisha"),
+            ("AC402", "Constitution of India (CI)", "Mandatory", "0", "Sri. Y. Mahanandi"),
+            ("CS406", "Project Work Lab (PW(P))", "Project", "2", "Dr. K. Kavitha, Smt. P. Sunanda, Dr. M. Veeresha, Sri. M. Shashidhar, Sri. M. Vinay Kumar, Sri. Y. Mahanandi, Sri. Praveen Yadav"),
+            ("CS405", "Prompt Engineering Lab (PE(P))", "Laboratory", "1.5", "Smt. K. Sirisha, Smt. M. Haritha, Ms. H. Lahari Bai"),
         ],
         8: [
             ("23CS801", "Major Project Work Phase-II (Capstone Implementation)", "Project", "10", "Department Project Review Committee"),
@@ -101,12 +120,15 @@ CURRICULUM = {
             ("23CS202", "Data Structures Lab with Python", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
         ],
         3: [
-            ("23CM301", "Mathematical Foundations of Machine Learning", "Basic Science", "3", "Dr. K. Madhavi"),
-            ("23CM302", "Python for Artificial Intelligence & Data Science", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CS302", "Database Management Systems", "Professional Core", "3", "Dr. P. Chenna Reddy"),
-            ("23CS304", "Computer Organization for AI Accelerators", "Professional Core", "3", "Dr. K. Govinda Rajulu"),
-            ("23CM303", "Artificial Intelligence & Search Strategies", "Professional Core", "3", "Dr. N. Kasiviswanadh"),
-            ("23CM304", "Python AI & DBMS Laboratory", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
+            ("HSM201", "Universal Human Values (UHV)", "Humanities", "3", "Ms. I. Priyanka"),
+            ("BS203", "Discrete Mathematics & Graph Theory (DMGT)", "Basic Science", "3", "Dr. V. Rangaveni"),
+            ("CM202", "Artificial Intelligence (AI)", "Core Theory", "3", "Dr. J. Siva Ramakrishna"),
+            ("CS202", "Advanced Data Structures & Algorithms Analysis (ADSA)", "Core Theory", "3", "Smt. B. Kiranmayee"),
+            ("CS205", "Object Oriented Programming Through Java (OOPJ)", "Core Theory", "3", "Sri. Y. Shiva Kumar"),
+            ("MC101", "Environmental Science (ES)", "Mandatory", "0", "Dr. P. Pavan Kumar"),
+            ("CM205", "Advanced Data Structures and Algorithms Lab (ADSA(P))", "Laboratory", "1.5", "Smt. B. Kiranmayee"),
+            ("CM206", "OOP Through Java Lab (OOPJ(P))", "Laboratory", "1.5", "Sri. Y. Shiva Kumar"),
+            ("MC103", "Soft Skills (SS(P))", "Skill Enhancement", "1.5", "Smt. K. Swarna, Smt. Y. Sumalatha"),
         ],
         4: [
             ("23CM401", "Design & Analysis of Algorithms", "Professional Core", "3", "Dr. M. Sundara Rao"),
@@ -117,12 +139,16 @@ CURRICULUM = {
             ("23CM405", "Machine Learning Lab with Scikit-Learn", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
         ],
         5: [
-            ("23CM501", "Deep Learning Architectures & CNNs", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CM502", "Unsupervised & Reinforcement Learning", "Professional Core", "3", "Dr. K. Govinda Rajulu"),
-            ("23CS503", "Computer Networks & IoT for AI", "Professional Core", "3", "Prof. V. Naga Bhaskar"),
-            ("23CM503", "Computer Vision & Image Processing (PE-I)", "Professional Elective", "3", "Dr. P. Chenna Reddy"),
-            ("23CM504", "Deep Learning Lab with PyTorch & TensorFlow", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
-            ("23CM505", "Computer Vision Laboratory", "Professional Core", "1.5", "Dr. P. Chenna Reddy"),
+            ("MLDS", "Machine Learning for Data Science (MLDS)", "Core Theory", "3", "Smt. O. Roopa Devi"),
+            ("POS", "Principles of Operating Systems (POS)", "Core Theory", "3", "Dr. K. Srinivasa Rao"),
+            ("SEA", "Software Engineering & Applications (SEA)", "Core Theory", "3", "Smt. D. Sai Brunda"),
+            ("IQTA", "Introduction to Quantum Technologies and Applications (IQTA)", "Basic Science", "3", "Smt. V. Monica"),
+            ("CM314", "Theory of Computation & Compiler Design (TCCD) (PE-I)", "Professional Elective", "3", "Smt. M. Manasa"),
+            ("OE-I", "Open Elective-I", "Open Elective", "3", "GPREC Department Faculty"),
+            ("TPW&IPR", "Technical Paper Writing & IPR (TPW&IPR)", "Mandatory", "0", "Smt. S. Shashikala"),
+            ("MLDS(P)", "Machine Learning for Data Science Lab (MLDS(P))", "Laboratory", "1.5", "Smt. O. Roopa Devi"),
+            ("POS(P)", "Principles of Operating Systems Lab (POS(P))", "Laboratory", "1.5", "Dr. K. Srinivasa Rao"),
+            ("FSD-1(P)", "Full Stack Development-I (FSD-1(P))", "Laboratory", "1.5", "Smt. K. Asha Rani"),
         ],
         6: [
             ("23CM601", "Natural Language Processing (NLP) & Transformers", "Professional Core", "3", "Dr. M. Sundara Rao"),
@@ -133,12 +159,15 @@ CURRICULUM = {
             ("23CM605", "NLP, LLMs & Prompt Engineering Lab", "Professional Core", "1.5", "Dr. M. Sundara Rao"),
         ],
         7: [
-            ("23CM701", "Reinforcement Learning & Robotics Perception", "Professional Core", "3", "Dr. M. Sundara Rao"),
-            ("23CM702", "Responsible AI, Fairness & AI Ethics", "Humanities", "2", "Dr. K. Govinda Rajulu"),
-            ("23CM703", "Edge AI & TinyML Implementation (PE-III)", "Professional Elective", "3", "Dr. P. Chenna Reddy"),
-            ("23CM704", "Autonomous Systems & Self-Driving Tech (PE-IV)", "Professional Elective", "3", "Dr. N. Kasiviswanadh"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23CM705", "AI Capstone Project Phase-I", "Project", "2", "Department Committee"),
+            ("BDA", "Big Data Analytics (BDA)", "Core Theory", "3", "Sri. B. Sreedhar"),
+            ("MS", "Management Science (MS) (Management Course-II)", "Management", "3", "Smt. T. Chandana"),
+            ("DVP", "DevOps (DVP) (PE-IV)", "Professional Elective", "3", "Smt. A. Archana"),
+            ("AM", "Agile Methodologies (AM) (PE-V)", "Professional Elective", "3", "Smt. J. Hima Bindu"),
+            ("OE-3", "Open Elective - III", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-4", "Open Elective - IV", "Open Elective", "3", "GPREC Department Faculty"),
+            ("CI", "Constitution of India (CI)", "Mandatory", "0", "Smt. M. Sindhuja"),
+            ("FSD-II", "Full Stack Development-II (FSD-II)", "Laboratory", "1.5", "Ms. V. Jemima Jyothi"),
+            ("PW(P)", "Project Work Lab (PW(P))", "Project", "2", "Sri. P. Madhusudhan"),
         ],
         8: [
             ("23CM801", "Major Project Work Phase-II (AI Capstone Solution)", "Project", "10", "AI Review Board"),
@@ -353,13 +382,17 @@ CURRICULUM = {
             ("23EC203", "Electronic Devices & Circuits Lab", "Professional Core", "1.5", "Dr. S. Ramakrishna"),
         ],
         3: [
-            ("23EC301", "Signals & Systems", "Professional Core", "3", "Dr. S. Ramakrishna"),
-            ("23EC302", "Analog Circuits", "Professional Core", "3", "Dr. B. Satyanarayana"),
-            ("23EC303", "Digital System Design & Verilog", "Professional Core", "3", "Dr. N. Kasiviswanadh"),
-            ("23EC304", "Probability Theory & Stochastic Processes", "Basic Science", "3", "Dr. A. Ranganayakulu"),
-            ("23EC305", "Electromagnetic Waves & Transmission Lines", "Professional Core", "3", "Prof. T. V. S. Kumar"),
-            ("23EC306", "Analog Circuits Lab", "Professional Core", "1.5", "Dr. B. Satyanarayana"),
-            ("23EC307", "Digital System Design Lab", "Professional Core", "1.5", "Dr. N. Kasiviswanadh"),
+            ("BS204", "Probability and Complex Variables (PCV)", "Basic Science", "3", "Dr. M. Siva Sankara Reddy"),
+            ("HSM201", "Universal Human Values (UHV)", "Humanities", "3", "Smt. K. UdayaKiran"),
+            ("EC201", "Signals, Systems and Stochastic Processes (SSSP)", "Core Theory", "3", "Dr. S. Nagaraja Rao"),
+            ("EC202", "Electronic Devices and Circuits (EDC)", "Core Theory", "3", "Dr. L. L. Prasanna Kumar"),
+            ("EC203", "Digital Circuits Design (DCD)", "Core Theory", "3", "Sri. B. Siva Reddy"),
+            ("ES", "Design Thinking and Innovation (DTI)", "Engineering Science", "2", "Sri. K. Raju, Dr. Salai Thillai Thilagam, Sri. S. Ramesh Babu"),
+            ("IEI/Seminar", "IEI / Seminar", "Skill Enhancement", "1", "Sri. K. Raju"),
+            ("EC204", "Electronic Devices and Circuits Lab (EDC(P))", "Laboratory", "1.5", "Dr. L. L. Prasanna Kumar, Smt. K. UdayaKiran, Smt. K. Lakshmi Devi, Sri. P. Surya Prakash Reddy"),
+            ("EC205", "Digital Circuits & Signal Simulation Lab (DCSS(P))", "Laboratory", "1.5", "Dr. M. Madhusudan Reddy, Smt. D. Rohini, Dr. G. Rajesh Krishna"),
+            ("SCCM02", "Python Programming (SEC-I)", "Skill Enhancement", "2", "Dr. R. Sudheer Babu, Sri. K. Raju, Smt. C. Rajeswari"),
+            ("MOOCS", "Massive Open Online Course (Digital Learning)", "Mandatory", "0", "Smt. K. UdayaKiran, Sri. I. V. Rameswara Reddy"),
         ],
         4: [
             ("23EC401", "Analog Communications", "Professional Core", "3", "Prof. T. V. S. Kumar"),
@@ -371,13 +404,16 @@ CURRICULUM = {
             ("23EC407", "Microprocessors & Microcontrollers Lab", "Professional Core", "1.5", "Dr. B. Satyanarayana"),
         ],
         5: [
-            ("23EC501", "Digital Signal Processing", "Professional Core", "3", "Dr. S. Ramakrishna"),
-            ("23EC502", "Digital Communications", "Professional Core", "3", "Prof. T. V. S. Kumar"),
-            ("23EC503", "Antennas & Wave Propagation", "Professional Core", "3", "Prof. T. V. S. Kumar"),
-            ("23EC504", "VLSI Design & Technology", "Professional Core", "3", "Dr. N. Kasiviswanadh"),
-            ("23EC505", "Optical Communications (PE-I)", "Professional Elective", "3", "Dr. B. Satyanarayana"),
-            ("23EC506", "Digital Signal Processing Lab", "Professional Core", "1.5", "Dr. S. Ramakrishna"),
-            ("23EC507", "VLSI Design & Cadence Tools Lab", "Professional Core", "1.5", "Dr. N. Kasiviswanadh"),
+            ("EC301", "Analog and Digital IC Applications (ADICA)", "Core Theory", "3", "Dr. S. Vyshali"),
+            ("EC302", "Antennas & Wave Propagation (AWP)", "Core Theory", "3", "Dr. M. V. R. Vittal"),
+            ("EC303", "Microprocessors and Microcontrollers (MPMC)", "Core Theory", "3", "Dr. G. Ramesh"),
+            ("ESCM03", "Introduction to Quantum Technologies and Applications (IQTA)", "Basic Science", "3", "Dr. T. Swathi"),
+            ("EC311", "Computer Architecture & Organization (CAO) (PE-I)", "Professional Elective", "3", "Smt. A. Parvathi"),
+            ("OE-1", "Open Elective-1", "Open Elective", "3", "GPREC Department Faculty"),
+            ("EC304", "Analog & Digital IC Applications Lab", "Laboratory", "1.5", "Dr. S. Vyshali, Dr. T. Sharath Babu, Dr. GVR. Sagar"),
+            ("EC305", "Microprocessors and Microcontrollers Lab", "Laboratory", "1.5", "Dr. G. Ramesh, Smt. A. Parvathi, Dr. G. Rajesh Krishna, Dr. A. Sowjanya, Dr. V. Supraja"),
+            ("SCEC01", "PCB Design and Prototype Development (PCBDPD) (SEC-III)", "Skill Enhancement", "1.5", "Smt. K. Udaya Kiran, Dr. G. Amjad Khan, Dr. J. Salai Thillai Thilagam"),
+            ("ESCM02", "Tinkering Lab", "Laboratory", "1.5", "Smt. K. Udaya Kiran, Dr. G. Rajesh Krishna, Sri. P. Surya Prakash Reddy"),
         ],
         6: [
             ("23EC601", "Microwave Engineering & Radar", "Professional Core", "3", "Prof. T. V. S. Kumar"),
@@ -389,13 +425,15 @@ CURRICULUM = {
             ("23EC606", "Embedded Systems & IoT Lab", "Professional Core", "1.5", "Dr. B. Satyanarayana"),
         ],
         7: [
-            ("23EC701", "Wireless Communications & 5G Technologies", "Professional Core", "3", "Prof. T. V. S. Kumar"),
-            ("23EC702", "Satellite Communications & Navigation Systems", "Professional Core", "3", "Dr. S. Ramakrishna"),
-            ("23EC703", "RF Circuit Design & MMIC (PE-III)", "Professional Elective", "3", "Dr. B. Satyanarayana"),
-            ("23EC704", "Image & Video Processing (PE-IV)", "Professional Elective", "3", "Dr. N. Kasiviswanadh"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23EC705", "Advanced Communications Lab", "Professional Core", "1.5", "Prof. T. V. S. Kumar"),
-            ("23EC706", "Industry Internship / Capstone Phase-I", "Project", "2", "Department Committee"),
+            ("EC401", "Data Communications and Networking (DCN)", "Core Theory", "3", "Dr. T. Sarath Babu"),
+            ("HSM403", "Management Science (MS) (MC-II)", "Management", "3", "Smt. G. Sai Shyama"),
+            ("EC402", "Digital Image Processing (DIP) (PE-IV)", "Professional Elective", "3", "Dr. P. Abdul Khayum"),
+            ("EC406", "Cellular & Mobile Communications (CMC) (PE-V)", "Professional Elective", "3", "Dr. G. V. R. Sagar"),
+            ("OE-3", "Open Elective - 3", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-4", "Open Elective - 4", "Open Elective", "3", "GPREC Department Faculty"),
+            ("AC402", "Constitution of India (COI) (Audit Course)", "Mandatory", "0", "Sri. M. Devendra"),
+            ("SCEC03", "RF System Design tools (RFSDT(P)) (SEC-V)", "Laboratory", "1.5", "Dr. J. Salai Thillai Thilagam, Dr. M. V. R. Vittal, Dr. P. C. Praveen Kumar"),
+            ("EC407", "Project Work (PW)", "Project", "2", "Dr. D. V. Srihari Babu, Sri. M. Devendra, Sri. I. V. Rameswara Reddy, Smt. A. Parvathi"),
         ],
         8: [
             ("23EC801", "Major Project Work Phase-II (Hardware/System Design)", "Project", "10", "Department Project Review Board"),
@@ -421,13 +459,16 @@ CURRICULUM = {
             ("23EE202", "Electrical Circuits Lab", "Professional Core", "1.5", "Dr. P. Veeresh Kumar"),
         ],
         3: [
-            ("23EE301", "DC Machines & Transformers", "Professional Core", "3", "Dr. P. Veeresh Kumar"),
-            ("23EE302", "Electromagnetic Fields", "Professional Core", "3", "Prof. K. Rama Krishna"),
-            ("23EE303", "Analog Electronic Circuits", "Engineering Science", "3", "Dr. B. Satyanarayana"),
-            ("23EE304", "Electrical & Electronic Measurements", "Professional Core", "3", "Dr. C. Shoba Bindu"),
-            ("23ES301", "Environmental Studies & Ecology", "Mandatory", "0", "Dr. B. Dastagiri"),
-            ("23EE305", "Electrical Machines - I Lab", "Professional Core", "1.5", "Dr. P. Veeresh Kumar"),
-            ("23EE306", "Measurements & Instrumentation Lab", "Professional Core", "1.5", "Dr. C. Shoba Bindu"),
+            ("BS205", "Complex Variables & Numerical Methods (CVNM)", "Basic Science", "3", "Dr. M. Sivasankar Reddy"),
+            ("HSM201", "Universal Human Values (UHV)", "Humanities", "3", "Dr. N. Ravishankar Reddy"),
+            ("EE201", "Electromagnetic Field Theory (EMF)", "Core Theory", "3", "Dr. C. Harinatha Reddy"),
+            ("EE202", "Electrical Circuit Analysis-II (ECA2)", "Core Theory", "3", "Dr. G. Kishor"),
+            ("EE204", "DC Machines & Transformers (DCMT)", "Core Theory", "3", "Dr. T. Brahmananda Reddy"),
+            ("EE203", "Electrical Circuit Analysis-II and Simulation Lab (ECA2&S(P))", "Laboratory", "1.5", "Dr. N. Ravishankar Reddy"),
+            ("EE205", "DC Machines & Transformers Lab (DCMT(P))", "Laboratory", "1.5", "Dr. G. Venkata Subba Reddy"),
+            ("SCCS05", "Data Structures (SOC) (DS(P))", "Laboratory", "1.5", "Smt. P. Sunanda"),
+            ("ESCM01", "Design Thinking & Innovation (DT&I)", "Engineering Science", "2", "Sri. S. Masum Basha"),
+            ("MOOCS", "Massive Open Online Course (Digital Learning) (MOOCS)", "Mandatory", "0", "Dr. N. Chandra Sukanya"),
         ],
         4: [
             ("23EE401", "AC Machines & Synchronous Systems", "Professional Core", "3", "Dr. Y. V. Siva Reddy"),
@@ -439,13 +480,16 @@ CURRICULUM = {
             ("23EE406", "Control Systems Simulation Lab", "Professional Core", "1.5", "Prof. K. Rama Krishna"),
         ],
         5: [
-            ("23EE501", "Power Systems - II (Analysis & Stability)", "Professional Core", "3", "Dr. P. Veeresh Kumar"),
-            ("23EE502", "Power Electronics & Converters", "Professional Core", "3", "Dr. Y. V. Siva Reddy"),
-            ("23EE503", "Microprocessors & Microcontrollers", "Engineering Science", "3", "Dr. B. Satyanarayana"),
-            ("23EE504", "Renewable Energy & Solar/Wind Systems", "Professional Core", "3", "Prof. K. Rama Krishna"),
-            ("23EE505", "High Voltage Engineering (PE-I)", "Professional Elective", "3", "Dr. C. Shoba Bindu"),
-            ("23EE506", "Power Electronics & Drives Lab", "Professional Core", "1.5", "Dr. Y. V. Siva Reddy"),
-            ("23EE507", "Microcontrollers & Embedded Applications Lab", "Professional Core", "1.5", "Dr. B. Satyanarayana"),
+            ("EE301", "Power Electronics (PE)", "Core Theory", "3", "Dr. M. Harsha Vardhan Reddy"),
+            ("EC306", "Digital Circuits (DC)", "Core Theory", "3", "Dr. S. Saheb Basha"),
+            ("EE302", "Power Systems-II (PS2)", "Core Theory", "3", "Dr. G. V. Subba Reddy"),
+            ("BS301", "Introduction to Quantum Technologies & Applications (IQTA)", "Basic Science", "3", "Dr. M. Siva Satyanarayana"),
+            ("EE303", "Signals & Systems (S&S) (PE-1)", "Professional Elective", "3", "Sri. B. Amarnath Naidu"),
+            ("SCEE01", "Introduction to Python Programming (IPP) (SEC)", "Skill Enhancement", "2", "Dr. N. Chandra Sukanya"),
+            ("ESCM02", "Tinkering Lab (TL(P))", "Laboratory", "1.5", "Sri. S. Masum Basha"),
+            ("EE306", "Power Electronics Lab (PE(P))", "Laboratory", "1.5", "Dr. B. V. Arun Kumar"),
+            ("EC307", "Analog & Digital Circuits Lab (A&DC(P))", "Laboratory", "1.5", "Dr. S. Saheb Basha"),
+            ("MOOCS", "Massive Open Online Course (Digital Learning) (MOOCS)", "Mandatory", "0", "Sri. K. Harish Reddy"),
         ],
         6: [
             ("23EE601", "Switchgear & Power System Protection", "Professional Core", "3", "Dr. P. Veeresh Kumar"),
@@ -457,13 +501,16 @@ CURRICULUM = {
             ("23EE606", "Electrical Drives & Automation Lab", "Professional Core", "1.5", "Dr. Y. V. Siva Reddy"),
         ],
         7: [
-            ("23EE701", "Electric Vehicles & Energy Storage Systems", "Professional Core", "3", "Dr. Y. V. Siva Reddy"),
-            ("23EE702", "Utilization of Electrical Energy & Traction", "Professional Core", "3", "Dr. P. Veeresh Kumar"),
-            ("23EE703", "Power Quality & FACTS Controllers (PE-III)", "Professional Elective", "3", "Dr. C. Shoba Bindu"),
-            ("23EE704", "AI Techniques in Power Systems (PE-IV)", "Professional Elective", "3", "Prof. K. Rama Krishna"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23EE705", "Electric Vehicle Simulation & Charging Lab", "Professional Core", "1.5", "Dr. Y. V. Siva Reddy"),
-            ("23EE706", "Industrial Internship / Project Phase-I", "Project", "2", "Department Committee"),
+            ("EE401", "Power System Operation & Control (PSOC)", "Core Theory", "3", "Dr. Y. V. Siva Reddy"),
+            ("HSM403", "Management Science (MS) (MC-II)", "Management", "3", "Sri. K. Nagaiah"),
+            ("EE402", "Elements of Digital Signal Processing (EDSP) (PE-IV)", "Professional Elective", "3", "Sri. A. Pradeep Kumar Yadav"),
+            ("EE405", "Utilization of Electrical Energy (UEE) (PE-V)", "Professional Elective", "3", "Dr. G. Satheesh"),
+            ("OE-III", "Open Elective-III", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-IV", "Open Elective-IV", "Open Elective", "3", "GPREC Department Faculty"),
+            ("AC402", "Constitution of India (COI) (AC)", "Mandatory", "0", "Sri. P. Anjaneya Vara Prasad"),
+            ("SCEE03", "Power Systems & Simulation Lab (PSS(P)) (SEC)", "Laboratory", "1.5", "Dr. G. Sreenivasa Reddy"),
+            ("PROJ", "Project", "Project", "2", "Dr. G. Satheesh"),
+            ("MENTOR", "Mentoring", "Mandatory", "0", "Dr. K. Rajesh"),
         ],
         8: [
             ("23EE801", "Major Project Work Phase-II (Power Systems / EV / Automation)", "Project", "10", "Department Project Review Board"),
@@ -489,13 +536,15 @@ CURRICULUM = {
             ("23ME203", "Computer Aided Drafting (CAD) Lab", "Engineering Science", "1.5", "Prof. B. Sreedhar"),
         ],
         3: [
-            ("23ME301", "Thermodynamics", "Professional Core", "3", "Dr. M. J. Kumar"),
-            ("23ME302", "Metallurgy & Material Science", "Professional Core", "3", "Dr. G. Prasanthi"),
-            ("23ME303", "Mechanics of Solids", "Professional Core", "3", "Prof. B. Sreedhar"),
-            ("23ME304", "Manufacturing Technology", "Professional Core", "3", "Dr. K. Madhavi"),
-            ("23ME305", "Kinematics of Machinery", "Professional Core", "3", "Dr. M. J. Kumar"),
-            ("23ME306", "Material Testing & Mechanics of Solids Lab", "Professional Core", "1.5", "Prof. B. Sreedhar"),
-            ("23ME307", "Manufacturing Technology Lab", "Professional Core", "1.5", "Dr. K. Madhavi"),
+            ("BS206", "Numerical Methods Probability and Statistics (NMPS)", "Basic Science", "3", "Sri. G. Venkata Rami Reddy"),
+            ("HSM201", "Universal Human Values (UHV)", "Humanities", "3", "Sri. P. Lakshmi Reddy"),
+            ("ME201", "Thermodynamics (TD)", "Core Theory", "3", "Dr. B. Veera Badhra Reddy"),
+            ("ME202", "Mechanics of Solids (MOS)", "Core Theory", "3", "Dr. K. Madhava Reddy"),
+            ("ME203", "Material Science and Metallurgy (MSM)", "Core Theory", "3", "Dr. H. Raghavendra Rao"),
+            ("ES201", "Design Thinking & Innovation (DTI)", "Engineering Science", "2", "Sri. G. Shaikshavali"),
+            ("ME204", "Mechanics of Solids and Materials Science Lab (MSMS)", "Laboratory", "1.5", "Dr. H. Raghavendra Rao, Dr. C. Ravikanth Reddy"),
+            ("ME205", "Computer-Aided Machine Drawing (CAMD)", "Laboratory", "1.5", "Dr. B. Madhusudhan Reddy, Sri. G. Shaikshavali"),
+            ("ME206", "Python Programming Lab (PYP)", "Laboratory", "1.5", "Dr. K. Poli Reddy, Dr. V. Sai Kumar Reddy, Dr. G. Venkatesh, Sri. G. S. Guru Dattatreya"),
         ],
         4: [
             ("23ME401", "Applied Thermodynamics & Thermal Engineering", "Professional Core", "3", "Dr. M. J. Kumar"),
@@ -506,13 +555,15 @@ CURRICULUM = {
             ("23ME406", "Thermal Engineering Laboratory", "Professional Core", "1.5", "Dr. M. J. Kumar"),
         ],
         5: [
-            ("23ME501", "Design of Machine Members - I", "Professional Core", "3", "Dr. K. Madhavi"),
-            ("23ME502", "Heat Transfer & Thermal Applications", "Professional Core", "3", "Prof. B. Sreedhar"),
-            ("23ME503", "Metal Cutting & Machine Tool Engineering", "Professional Core", "3", "Dr. G. Prasanthi"),
-            ("23ME504", "Operations Research & Optimization", "Engineering Science", "3", "Dr. M. J. Kumar"),
-            ("23ME505", "Automobile Engineering (PE-I)", "Professional Elective", "3", "Dr. K. Madhavi"),
-            ("23ME506", "Heat Transfer Laboratory", "Professional Core", "1.5", "Prof. B. Sreedhar"),
-            ("23ME507", "Machine Tools & Machining Lab", "Professional Core", "1.5", "Dr. G. Prasanthi"),
+            ("ME301", "Machining Process (MP)", "Core Theory", "3", "Sri. M. Murali Mohan"),
+            ("ME302", "Design of Machine Elements (DME)", "Core Theory", "3", "Dr. B. Madhusudhan Reddy"),
+            ("ME303", "Metrology and Measurements (MMT)", "Core Theory", "3", "Dr. G. Suresh Kumar"),
+            ("BS301", "Intro. To Quantum Technology & Applications (IQTA)", "Basic Science", "3", "Dr. A. Pedha Lingaswamy"),
+            ("ME315", "Internal Combustion Engine & Gas Turbine (ICGT) (PE-1)", "Professional Elective", "3", "Dr. G. Venkatesh"),
+            ("ME304", "Thermal Engineering Lab (TEP)", "Laboratory", "1.5", "Dr. G. Venkatesh, Dr. R. Meenakshi Reddy"),
+            ("ME305", "Theory of Machine Lab (TOMP)", "Laboratory", "1.5", "Sri. V. Mahanandi Reddy, Sri. P. Lakshmi Reddy, Dr. K. Krishna Reddy, Sri. E. Siva Reddy"),
+            ("ME307", "Machine Tools & Metrology (MTMP)", "Laboratory", "1.5", "Sri. M. Murali Mohan, Dr. G. Suresh Kumar, Dr. H. Raghavendra Rao"),
+            ("ESCM02", "Tinkering Lab (TLP)", "Laboratory", "1.5", "Sri. P. Lakshmi Reddy, Sri. G. Shaikshavali, Dr. G. Praveen Kumar Yadav"),
         ],
         6: [
             ("23ME601", "Design of Machine Members - II", "Professional Core", "3", "Dr. K. Madhavi"),
@@ -524,13 +575,15 @@ CURRICULUM = {
             ("23ME606", "Metrology & Instrumentation Lab", "Professional Core", "1.5", "Dr. G. Prasanthi"),
         ],
         7: [
-            ("23ME701", "Production & Operations Management", "Professional Core", "3", "Dr. G. Prasanthi"),
-            ("23ME702", "Finite Element Methods in Mechanical Engineering", "Professional Core", "3", "Dr. K. Madhavi"),
-            ("23ME703", "Robotics & Industrial Automation (PE-III)", "Professional Elective", "3", "Prof. B. Sreedhar"),
-            ("23ME704", "Additive Manufacturing & 3D Printing (PE-IV)", "Professional Elective", "3", "Dr. M. J. Kumar"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23ME705", "Robotics & FEM Simulation Lab", "Professional Core", "1.5", "Prof. B. Sreedhar"),
-            ("23ME706", "Industry Internship / Project Phase-I", "Project", "2", "Department Committee"),
+            ("ME401", "AI & ML for Mechanical Engineering (AMME)", "Core Theory", "3", "Dr. K. Jayasimha Reddy"),
+            ("ME402", "Industrial Engineering & Management (IEM)", "Management", "3", "Dr. V. Satish Kumar"),
+            ("ME403", "Additive Manufacturing (ADM) (PE-IV)", "Professional Elective", "3", "Dr. D. Mohan Krishnudu"),
+            ("ME404", "Industrial Robotics (IRT) (PE-V)", "Professional Elective", "3", "Dr. M. Nagaphani Sastry"),
+            ("OE-III", "Open Elective – III", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-IV", "Open Elective – IV", "Open Elective", "3", "GPREC Department Faculty"),
+            ("AC402", "Constitution of India (COI)", "Mandatory", "0", "Dr. K. Krishna Reddy"),
+            ("ME405", "3D Printing and Drone Technology (3DPD(P))", "Laboratory", "1.5", "Dr. D. Mohan Krishnudu, Dr. K. Jayasimha Reddy"),
+            ("ME406", "Project Work (INT/PW)", "Project", "2", "Dr. G. Sankaraiah, Sri. V. Mahanandi Reddy, Dr. B. Madhusudhan Reddy"),
         ],
         8: [
             ("23ME801", "Major Project Work Phase-II (Design/Manufacturing/Thermal)", "Project", "10", "Department Review Board"),
@@ -556,13 +609,16 @@ CURRICULUM = {
             ("23CE203", "Computer Aided Civil Drawing Lab", "Engineering Science", "1.5", "Dr. K. S. Reddy"),
         ],
         3: [
-            ("23CE301", "Strength of Materials - I", "Professional Core", "3", "Dr. R. V. S. Prasad"),
-            ("23CE302", "Surveying & Geomatics", "Professional Core", "3", "Dr. P. Subbaiah"),
-            ("23CE303", "Building Materials & Construction Technology", "Professional Core", "3", "Dr. K. S. Reddy"),
-            ("23CE304", "Fluid Mechanics", "Professional Core", "3", "Prof. M. V. Rao"),
-            ("23CE305", "Engineering Geology & Seismology", "Basic Science", "2", "Dr. P. Subbaiah"),
-            ("23CE306", "Surveying Field Work Lab", "Professional Core", "1.5", "Dr. P. Subbaiah"),
-            ("23CE307", "Strength of Materials Lab", "Professional Core", "1.5", "Dr. R. V. S. Prasad"),
+            ("BS201", "Numerical and Statistical Methods (NSM)", "Basic Science", "3", "Dr. K. Jyothi"),
+            ("HSM201", "Universal Human Values (UHV)", "Humanities", "3", "Ms. C. Balasai"),
+            ("CE202", "Strength of Materials (SM)", "Core Theory", "3", "Dr. K. V. S. Gopala Krishna Sastry"),
+            ("CE203", "Surveying (SUR)", "Core Theory", "3", "Dr. R. Sushmitha"),
+            ("CE204", "Fluid Mechanics (FM)", "Core Theory", "3", "Sri. Y. Yaswanth Kumar"),
+            ("ES201", "Design Thinking & Innovation (DTI)", "Engineering Science", "2", "Sri. K. Sudhakar Reddy, Dr. E. Sanjeeva Rayudu"),
+            ("CE206", "Strength of Materials Lab (SM(P))", "Laboratory", "1.5", "Sri. K. Sudhakar Reddy, Ms. C. Balasai, Dr. M. Deepak, Sri. P. Manoj Kumar"),
+            ("CE207", "Surveying Lab (SUR(P))", "Laboratory", "1.5", "Dr. R. Sushmitha, Dr. K. Satish Kumar, Dr. P. Lakshmi Sruthi, Ms. J. Sravani, Sri. Y. Yaswanth Kumar, Dr. K.V. Siva Krishna Reddy"),
+            ("CE208", "Building Planning and Drawing (BPD)", "Laboratory", "1.5", "Dr. E. Ganesh, Sri. Y. Yaswanth Kumar, Sri. M. Santosh Kumar"),
+            ("MC105", "Massive Open Online Courses (MOOCs)", "Mandatory", "0", "Ms. C. Balasai, Sri. Y. Yaswanth Kumar, Dr. E. Ganesh"),
         ],
         4: [
             ("23CE401", "Strength of Materials - II", "Professional Core", "3", "Dr. R. V. S. Prasad"),
@@ -574,13 +630,15 @@ CURRICULUM = {
             ("23CE406", "Concrete Technology Lab", "Professional Core", "1.5", "Dr. P. Subbaiah"),
         ],
         5: [
-            ("23CE501", "Structural Analysis - II", "Professional Core", "3", "Dr. R. V. S. Prasad"),
-            ("23CE502", "Design of Reinforced Concrete Structures (RCC)", "Professional Core", "3", "Dr. K. S. Reddy"),
-            ("23CE503", "Water Resources & Hydrology Engineering", "Professional Core", "3", "Prof. M. V. Rao"),
-            ("23CE504", "Geotechnical Engineering - I (Soil Mechanics)", "Professional Core", "3", "Dr. P. Subbaiah"),
-            ("23CE505", "Transportation Engineering - I (Highways) (PE-I)", "Professional Elective", "3", "Dr. R. V. S. Prasad"),
-            ("23CE506", "Geotechnical Engineering Lab", "Professional Core", "1.5", "Dr. P. Subbaiah"),
-            ("23CE507", "Transportation Engineering Lab", "Professional Core", "1.5", "Dr. R. V. S. Prasad"),
+            ("CE301", "Water Resources Engineering (WRE)", "Core Theory", "3", "Dr. P. Lakshmi Sruthi"),
+            ("CE303", "Design of Reinforced Concrete Structures (DRCS)", "Core Theory", "3", "Sri. P. Eswanth"),
+            ("CE304", "Geotechnical Engineering (GTE)", "Core Theory", "3", "Sri. S. V. Garata Reddy"),
+            ("BS301", "Introduction to Quantum Technologies and Applications (IQTA)", "Basic Science", "3", "Dr. Papori Seal"),
+            ("CE317", "Advanced Structural Analysis (ASA) (PE-1)", "Professional Elective", "3", "Dr. T. Chandra Sekhara Reddy"),
+            ("CE305", "Geotechnical Engineering Lab (GTE(P))", "Laboratory", "1.5", "Sri. S. V. Garata Reddy, Dr. Sowjanya, Dr. K. Tharani"),
+            ("CE306", "Fluid Mechanics & Hydraulic Machines Lab (FM & HM(P))", "Laboratory", "1.5", "Dr. P. Lakshmi Sruthi, Dr. D. Sreenivasulu, Dr. K. Satish Kumar, Sri. M. Santosh Kumar"),
+            ("CE310", "Estimation, Specifications, Costing & Valuation (ESCV)", "Core Theory", "2", "Dr. K.V. Siva Krishna Reddy, Dr. Sowjanya"),
+            ("ESCM02", "Tinkering Lab (TL(P))", "Laboratory", "1.5", "Ms. N. G. Kalyani, Sri. P. Eswanth, Sri. K. Sudhakar Reddy"),
         ],
         6: [
             ("23CE601", "Design of Steel Structures", "Professional Core", "3", "Dr. K. S. Reddy"),
@@ -592,13 +650,15 @@ CURRICULUM = {
             ("23CE606", "STAAD Pro & Structural Drafting Lab", "Professional Core", "1.5", "Dr. K. S. Reddy"),
         ],
         7: [
-            ("23CE701", "Construction Planning, Scheduling & Management", "Professional Core", "3", "Dr. R. V. S. Prasad"),
-            ("23CE702", "Environmental Engineering - II (Wastewater)", "Professional Core", "3", "Prof. M. V. Rao"),
-            ("23CE703", "Pre-Stressed Concrete Structures (PE-III)", "Professional Elective", "3", "Dr. K. S. Reddy"),
-            ("23CE704", "Earthquake Resistant Design of Structures (PE-IV)", "Professional Elective", "3", "Dr. P. Subbaiah"),
-            ("23OE701", "Open Elective - II", "Open Elective", "3", "GPREC Faculty"),
-            ("23CE705", "GIS & Structural Modeling Lab", "Professional Core", "1.5", "Dr. K. S. Reddy"),
-            ("23CE706", "Industry Internship / Project Phase-I", "Project", "2", "Department Committee"),
+            ("CE401", "Finite Element Methods (FEM)", "Core Theory", "3", "Sri. M. Santosh Kumar"),
+            ("CE402", "Project Management (PM) (ME)", "Management", "3", "Sri. M. Hemanth Kumar"),
+            ("CE403", "Railway, Airports and Harbour Engineering (RAHE) (PE-IV)", "Professional Elective", "3", "Dr. Sowjanya"),
+            ("CE404", "Geographical Information Systems (GIS) (PE-V)", "Professional Elective", "3", "Ms. N.G. Kalyani"),
+            ("OE-III", "Open Elective - III", "Open Elective", "3", "GPREC Department Faculty"),
+            ("OE-IV", "Open Elective - IV", "Open Elective", "3", "GPREC Department Faculty"),
+            ("AC402", "Constitution of India (CI) (AC)", "Mandatory", "0", "Dr. E. Ganesh"),
+            ("CE405", "Building Information Modelling Lab (BIM(P))", "Laboratory", "1.5", "Ms. C. Balasai, Dr. M. Deepak, Ms. J. Sravani"),
+            ("CE406", "Project Work (PW(P))", "Project", "2", "Dr. T. Chandra Sekhara Reddy"),
         ],
         8: [
             ("23CE801", "Major Project Work Phase-II (Structural / Environmental / Water)", "Project", "10", "Civil Review Board"),
@@ -620,17 +680,21 @@ def seed_database(db_file: Path):
     inserted_syl = 0
     inserted_tt = 0
 
+    # Replace timetable_subjects strictly for timetable-verified (branch, semester) pairs
+    # so stale/synthetic rows never pollute sems 3, 5, 7 of CE, CSE, CSM, ECE, EEE, ME.
+    for (branch, sem) in sorted(TIMETABLE_VERIFIED_SEMS):
+        c.execute(
+            "DELETE FROM timetable_subjects WHERE UPPER(branch) = ? AND semester = ?",
+            (branch, sem)
+        )
+
     for branch, sem_dict in CURRICULUM.items():
         for sem, courses in sem_dict.items():
             year = (sem + 1) // 2
+            is_verified_tt = (branch, sem) in TIMETABLE_VERIFIED_SEMS
             for (code, title, cat, credits, faculty) in courses:
                 # 1. Insert or update timetable_subjects
-                c.execute(
-                    "SELECT id FROM timetable_subjects WHERE branch = ? AND semester = ? AND course_code = ?",
-                    (branch, sem, code)
-                )
-                existing_tt = c.fetchone()
-                if not existing_tt:
+                if is_verified_tt:
                     c.execute("""
                         INSERT INTO timetable_subjects (
                             branch, year, semester, section, academic_year,
@@ -639,19 +703,32 @@ def seed_database(db_file: Path):
                     """, (branch, year, sem, code, title, faculty))
                     inserted_tt += 1
                 else:
-                    c.execute("""
-                        UPDATE timetable_subjects SET subject_name = ?, faculty = ?
-                        WHERE id = ?
-                    """, (title, faculty, existing_tt[0]))
+                    c.execute(
+                        "SELECT id FROM timetable_subjects WHERE branch = ? AND semester = ? AND course_code = ?",
+                        (branch, sem, code)
+                    )
+                    existing_tt = c.fetchone()
+                    if not existing_tt:
+                        c.execute("""
+                            INSERT INTO timetable_subjects (
+                                branch, year, semester, section, academic_year,
+                                course_code, subject_name, faculty, is_current_semester
+                            ) VALUES (?, ?, ?, 'A', '2024-2025', ?, ?, ?, 1)
+                        """, (branch, year, sem, code, title, faculty))
+                        inserted_tt += 1
+                    else:
+                        c.execute("""
+                            UPDATE timetable_subjects SET subject_name = ?, faculty = ?
+                            WHERE id = ?
+                        """, (title, faculty, existing_tt[0]))
 
-                # 2. Insert 5 units into syllabus table
+                # 2. Ensure at least 5 syllabus units exist for this course_code + title
                 c.execute(
-                    "SELECT id FROM syllabus WHERE branch = ? AND semester = ? AND course_code = ?",
-                    (branch, sem, code)
+                    "SELECT id FROM syllabus WHERE UPPER(branch) = ? AND semester = ? AND (course_code = ? OR LOWER(course_title) LIKE ?)",
+                    (branch, sem, code, f"%{title.split('(')[0].strip().lower()}%")
                 )
                 existing_syl = c.fetchall()
                 if not existing_syl:
-                    # Insert 5 units
                     for unit_idx, unit_name in enumerate([
                         "Fundamentals, Governing Laws & System Modeling",
                         "Steady-State Characteristics & Operational Methods",

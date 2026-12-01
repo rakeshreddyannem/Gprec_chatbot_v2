@@ -1,5 +1,5 @@
-import os
 import gzip
+import os
 import shutil
 from pathlib import Path
 from dotenv import load_dotenv
@@ -7,46 +7,51 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv(override=False)
 
+# Enable offline mode for cached HuggingFace models (instant local loading, zero network delay)
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 
-# Auto-decompress gprec_knowledge.db.gz if uncompressed db does not exist
-DB_PATH = DATA_DIR / "gprec_knowledge.db"
-compressed_db = DATA_DIR / "gprec_knowledge.db.gz"
-if not DB_PATH.exists() and compressed_db.exists():
-    print("[STARTUP] Auto-extracting gprec_knowledge.db.gz...")
-    with gzip.open(compressed_db, "rb") as f_in, open(DB_PATH, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out)
-    print("[STARTUP] gprec_knowledge.db ready.")
+def _ensure_decompressed(target_path: Path):
+    """Auto-extract .gz archives on cloud/Docker boot if uncompressed file is absent."""
+    gz_path = Path(str(target_path) + ".gz")
+    if (not target_path.exists() or target_path.stat().st_size == 0) and gz_path.exists():
+        print(f"[CONFIG] Extracting {gz_path.name} -> {target_path.name}...")
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(gz_path, "rb") as f_in, open(target_path, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
 
-# Auto-decompress metadata.pkl.gz if uncompressed metadata does not exist
+# Directory roots where subject notes PDFs may be stored
+NOTES_DIRS = [
+    BASE_DIR.parent,
+    BASE_DIR,
+    DATA_DIR,
+    BASE_DIR.parent.parent / "Ai_Chatbot",
+    BASE_DIR.parent / "Ai_Chatbot",
+    Path("D:/Final_Year-project/Ai_Chatbot")
+]
+
+DB_PATH = DATA_DIR / "gprec_knowledge.db"
 VECTORSTORE_DIR = DATA_DIR / "vectorstore"
 FAISS_INDEX_PATH = VECTORSTORE_DIR / "faiss_index.bin"
 FAISS_METADATA_PATH = VECTORSTORE_DIR / "metadata.pkl"
-compressed_meta = VECTORSTORE_DIR / "metadata.pkl.gz"
-if not FAISS_METADATA_PATH.exists() and compressed_meta.exists():
-    print("[STARTUP] Auto-extracting metadata.pkl.gz...")
-    with gzip.open(compressed_meta, "rb") as f_in, open(FAISS_METADATA_PATH, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out)
-    print("[STARTUP] metadata.pkl ready.")
 
-# Directory roots where subject notes PDFs are stored
-NOTES_DIRS = [
-    DATA_DIR,
-    DATA_DIR / "Subject_notes_pdfs_semester_Wise",
-    BASE_DIR / "data" / "Subject_notes_pdfs_semester_Wise",
-]
+_ensure_decompressed(DB_PATH)
+_ensure_decompressed(FAISS_METADATA_PATH)
 
 # Retrieval parameters
 TOP_K = 10
 HYBRID_SEMANTIC_WEIGHT = 0.7
 HYBRID_BM25_WEIGHT = 0.3
 EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
+LIGHTWEIGHT_RAG = os.getenv("LIGHTWEIGHT_RAG", "0") == "1"
 
-# LLM parameters (default: OpenRouter)
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter")
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
-
+# LLM parameters
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-2-9b-it:free")

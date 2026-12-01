@@ -1,7 +1,8 @@
 import json
+import mimetypes
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict
 from fastapi import FastAPI, HTTPException, Query, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -58,7 +59,7 @@ def get_rag():
 @app.on_event("startup")
 def startup_event():
     try:
-        from database.populate_curriculum import seed_database
+        from populate_curriculum import seed_database
         seed_database(config.DB_PATH)
     except Exception as e:
         print(f"Curriculum seed note: {e}")
@@ -82,6 +83,10 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="Optional conversation session ID")
     study_mode: bool = Field(False, description="Whether to activate in-depth syllabus explanation")
     subject: Optional[str] = Field(None, description="Optional subject or course name for focused subject assistance")
+    history: Optional[List[Dict[str, str]]] = Field(
+        default=None,
+        description="Optional recent conversation turns [{'role': 'user'|'assistant', 'content': '...'}]"
+    )
 
 class SourceItem(BaseModel):
     title: str
@@ -147,7 +152,12 @@ def chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="Query message cannot be empty.")
     
     rag_engine = get_rag()
-    result = rag_engine.answer(request.message, study_mode=request.study_mode, subject=request.subject)
+    result = rag_engine.answer(
+        request.message,
+        study_mode=request.study_mode,
+        subject=request.subject,
+        history=request.history,
+    )
     return ChatResponse(
         query=result["query"],
         answer=result["answer"],
@@ -203,24 +213,29 @@ def get_subjects(
 
 @app.get("/api/academics/syllabus", tags=["Academics"])
 def get_syllabus(
-    course_title: str = Query(..., description="Course/Subject title to retrieve syllabus units")
+    course_title: str = Query(..., description="Course/Subject title to retrieve syllabus units"),
+    branch: Optional[str] = Query(None, description="Optional branch filter (e.g. EEE)"),
+    semester: Optional[int] = Query(None, description="Optional semester filter")
 ):
-    units = db.get_units_for_subject(course_title)
+    units = db.get_units_for_subject(course_title, branch=branch, semester=semester)
     if not units:
         raise HTTPException(status_code=404, detail=f"No syllabus found for subject '{course_title}'.")
 
-    # Extract syllabus PDF URL if available in any unit
+    # Extract syllabus PDF URL and all matched notes if available
     syl_url = ""
+    all_notes = []
     for u in units:
-        if u.get("document_url"):
+        if not syl_url and u.get("document_url"):
             syl_url = u["document_url"]
-            break
+        if not all_notes and u.get("all_notes"):
+            all_notes = u["all_notes"]
 
     return {
         "course_title": course_title,
         "units_count": len(units),
         "syllabus_pdf_url": syl_url,
         "full_notes_download_url": f"/api/academics/notes/generate-pdf?course_title={course_title}",
+        "all_notes": all_notes,
         "units": units
     }
 
@@ -238,7 +253,7 @@ def get_notes(
         "notes": notes
     }
 
-@app.get("/api/academics/notes/download/{note_id}", tags=["Academics"])
+@app.api_route("/api/academics/notes/download/{note_id}", methods=["GET", "HEAD"], tags=["Academics"])
 def download_note(note_id: int):
     note = db.get_note_by_id(note_id)
     if not note:
@@ -255,17 +270,27 @@ def download_note(note_id: int):
                 break
 
     if not full_path.exists():
-        raise HTTPException(status_code=404, detail="Note PDF file not found on disk.")
+        raise HTTPException(status_code=404, detail="Note file not found on disk.")
 
-    filename = note.get("filename") or f"GPREC_Note_{note_id}.pdf"
+    filename = note.get("filename") or full_path.name or f"GPREC_Note_{note_id}.pdf"
+    suffix = full_path.suffix.lower()
+    if suffix == ".pdf":
+        media_type = "application/pdf"
+    elif suffix == ".docx":
+        media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif suffix == ".doc":
+        media_type = "application/msword"
+    else:
+        media_type = mimetypes.guess_type(str(full_path))[0] or "application/octet-stream"
+
     return FileResponse(
         path=str(full_path),
         filename=filename,
-        media_type="application/pdf",
+        media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
-@app.get("/api/academics/syllabus/download", tags=["Academics"])
+@app.api_route("/api/academics/syllabus/download", methods=["GET", "HEAD"], tags=["Academics"])
 def download_syllabus_pdf(
     course_title: Optional[str] = Query(None, description="Subject name to download syllabus for"),
     url: Optional[str] = Query(None, description="Direct syllabus document URL")
@@ -282,7 +307,7 @@ def download_syllabus_pdf(
                 doc_branch = u.get("branch") or doc_branch
                 break
 
-    if not target_url:
+    if not target_url and not course_title:
         raise HTTPException(status_code=404, detail="No official syllabus document found for this subject.")
 
     # Cache locally to prevent redundant downloads and provide offline resilience
@@ -299,21 +324,22 @@ def download_syllabus_pdf(
             headers={"Content-Disposition": f'attachment; filename="GPREC_{clean_name}_Syllabus.pdf"'}
         )
 
-    try:
-        import requests
-        resp = requests.get(target_url, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        if resp.status_code == 200 and len(resp.content) > 1000:
-            cached_file.write_bytes(resp.content)
-            return FileResponse(
-                path=str(cached_file),
-                filename=f"GPREC_{clean_name}_Syllabus.pdf",
-                media_type="application/pdf",
-                headers={"Content-Disposition": f'attachment; filename="GPREC_{clean_name}_Syllabus.pdf"'}
-            )
-    except Exception:
-        pass
+    if isinstance(target_url, str) and target_url.startswith(("http://", "https://")):
+        try:
+            import requests
+            resp = requests.get(target_url, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+            if resp.status_code == 200 and len(resp.content) > 1000:
+                cached_file.write_bytes(resp.content)
+                return FileResponse(
+                    path=str(cached_file),
+                    filename=f"GPREC_{clean_name}_Syllabus.pdf",
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="GPREC_{clean_name}_Syllabus.pdf"'}
+                )
+        except Exception:
+            pass
 
-    # If external link was broken or unreachable, generate verified syllabus PDF dynamically
+    # Dynamically generate verified syllabus PDF when external link is unavailable
     units = db.get_units_for_subject(course_title or doc_title)
     first_unit = units[0] if units else {}
     pdf_bytes = generate_subject_notes_pdf(
@@ -330,7 +356,7 @@ def download_syllabus_pdf(
         headers={"Content-Disposition": f'attachment; filename="GPREC_{clean_name}_Syllabus.pdf"'}
     )
 
-@app.get("/api/academics/notes/generate-pdf", tags=["Academics"])
+@app.api_route("/api/academics/notes/generate-pdf", methods=["GET", "HEAD"], tags=["Academics"])
 def generate_notes_pdf_endpoint(
     course_title: str = Query(..., description="Course name"),
     unit_number: Optional[int] = Query(None, description="Optional unit number to focus on")

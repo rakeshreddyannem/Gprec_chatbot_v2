@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import pickle
 import numpy as np
@@ -8,7 +9,12 @@ from typing import List, Dict, Any, Optional
 # Import config first so offline HuggingFace environment flags apply before model imports
 import config
 from database.manager import DatabaseManager
-from database.college_knowledge import lookup_institutional_knowledge
+from database.college_knowledge import (
+    lookup_institutional_knowledge,
+    COLLEGE_OVERVIEW,
+    BRANCHES_DATA,
+    CAMPUS_LOCATIONS,
+)
 
 try:
     import faiss
@@ -27,11 +33,33 @@ try:
 except ImportError:
     genai = None
 
+try:
+    import google.generativeai as legacy_genai
+except ImportError:
+    legacy_genai = None
+
+COLLEGE_QUERY_SIGNALS = {
+    "gprec", "pulla reddy", "kurnool", "jntua", "r20", "r23", "autonomous",
+    "circular", "notice", "notices", "fee", "fees", "deadline", "hall ticket",
+    "mid exam", "sessional", "timetable", "time table", "hostel", "mess",
+    "library", "tpo", "placement", "hostel", "attendance", "condonation",
+    "syllabus", "regulation", "credits", "hod", "principal", "campus",
+    "block", "notes", "pdf", "semester", "sem"
+}
+
+OPENROUTER_FALLBACK_MODELS = [
+    "openrouter/free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "google/gemma-3-27b-it:free",
+    "mistralai/mistral-small-3.1-24b-instruct:free",
+    "qwen/qwen-2.5-72b-instruct:free",
+]
+
 class RAGEngine:
     def __init__(self):
         self.embedder = None
         self.dimension = 384
-        if EMBEDDINGS_AVAILABLE and SentenceTransformer:
+        if EMBEDDINGS_AVAILABLE and SentenceTransformer and not getattr(config, "LIGHTWEIGHT_RAG", False):
             try:
                 print(f"[RAG] Loading embedding model: {config.EMBEDDING_MODEL_NAME}...")
                 self.embedder = SentenceTransformer(config.EMBEDDING_MODEL_NAME)
@@ -52,13 +80,21 @@ class RAGEngine:
         # Database manager for direct academic and subject notes retrieval
         self.db = DatabaseManager()
 
-        # Configure Google Gemini Client
+        # Configure Google Gemini Client (supports both google.genai and google.generativeai)
         self.gemini_client = None
-        if config.GEMINI_API_KEY and genai:
-            try:
-                self.gemini_client = genai.Client(api_key=config.GEMINI_API_KEY)
-            except Exception as e:
-                print(f"[RAG] Warning initializing Gemini client: {e}")
+        self.legacy_gemini_model = None
+        if config.GEMINI_API_KEY:
+            if genai:
+                try:
+                    self.gemini_client = genai.Client(api_key=config.GEMINI_API_KEY)
+                except Exception as e:
+                    print(f"[RAG] Warning initializing Gemini client: {e}")
+            elif legacy_genai:
+                try:
+                    legacy_genai.configure(api_key=config.GEMINI_API_KEY)
+                    self.legacy_gemini_model = legacy_genai.GenerativeModel(config.GEMINI_MODEL)
+                except Exception as e:
+                    print(f"[RAG] Warning initializing legacy Gemini client: {e}")
 
     def _load_vectorstore(self):
         if self.meta_path.exists():
@@ -130,10 +166,126 @@ class RAGEngine:
         combined.sort(key=lambda x: x["similarity_score"], reverse=True)
         return combined[:top_k]
 
-    def answer(self, query: str, study_mode: bool = False, subject: Optional[str] = None) -> Dict[str, Any]:
+    @staticmethod
+    def _is_college_query(query: str, subject: Optional[str] = None) -> bool:
+        if subject and subject.strip():
+            return True
+        q_lower = query.lower()
+        return any(
+            re.search(r'\b' + re.escape(sig) + r'\b', q_lower)
+            for sig in COLLEGE_QUERY_SIGNALS
+        )
+
+    def _build_system_prompt(self, study_mode: bool, subject: Optional[str], context_text: str) -> str:
+        subject_note = f"\nThe student is currently focusing on the subject: **{subject}**." if subject else ""
+        mode_instruction = (
+            "STUDY MODE IS ON: Act as an expert, patient university tutor. Provide thorough, "
+            "well-structured explanations, clear step-by-step derivations, intuitive analogies, "
+            "worked examples, key formulas, and exam-oriented takeaways."
+            if study_mode else
+            "Respond naturally, thoughtfully, and clearly like a top-tier conversational AI assistant "
+            "(similar to Gemini, ChatGPT, or Claude). Match your depth and tone to what the user asks — "
+            "be concise for quick questions or greetings, and comprehensive with clear headings, bullet points, "
+            "tables, or fenced code blocks for technical, academic, coding, or analytical questions."
+        )
+
+        context_section = (
+            f"\n\nVERIFIED GPREC COLLEGE CONTEXT (use this authoritatively for GPREC-specific facts, circulars, dates, notes, and campus info):\n{context_text}"
+            if context_text.strip()
+            else "\n\nVERIFIED GPREC COLLEGE CONTEXT: No specific college circular or PDF matched this query."
+        )
+
+        return f"""You are **GPREC AI**, an intelligent, helpful, and conversational AI assistant built for students and faculty at **G. Pulla Reddy Engineering College (Autonomous), Kurnool**.{subject_note}
+
+{mode_instruction}
+
+CORE GUIDELINES:
+1. **General, Technical, Coding, Math, Academic & Everyday Queries**: Answer directly, accurately, and helpfully using your full knowledge! Write clean code, explain engineering concepts, solve problems step by step, help with interview prep, or chat naturally. NEVER refuse general or technical questions just because they are not inside college documents.
+2. **GPREC-Specific Administrative Facts** (specific exam schedules, official fee deadlines, circular numbers, college rules, faculty/campus locations): Ground your answer in the Verified GPREC College Context below whenever provided. If the user asks for a specific latest GPREC circular, date, or fee notice that is NOT present in the Verified Context, clearly say you don't have that exact latest official circular in your records and suggest checking the **Notices** tab or the respective office—never fabricate fake dates or circular numbers.
+3. **Conversation Continuity**: Pay attention to the prior conversation messages so follow-ups ("explain simpler", "give an example", "write code for that", "what about unit 2?") flow naturally.
+4. **Formatting**: Use clean, readable GitHub-flavored Markdown (headings, bullet lists, numbered steps, tables, and fenced code blocks with language identifiers where helpful).{context_section}"""
+
+    def _call_llm(self, messages: List[Dict[str, str]], temperature: float = 0.65) -> tuple[Optional[str], str]:
+        # 1. Try Gemini if configured as primary
+        if config.LLM_PROVIDER == "gemini" and (self.gemini_client or self.legacy_gemini_model):
+            try:
+                system_msg = next((m["content"] for m in messages if m["role"] == "system"), "")
+                convo_lines = []
+                for m in messages:
+                    if m["role"] == "system":
+                        continue
+                    prefix = "User" if m["role"] == "user" else "Assistant"
+                    convo_lines.append(f"{prefix}: {m['content']}")
+                full_prompt = f"{system_msg}\n\n" + "\n\n".join(convo_lines) + "\n\nAssistant:"
+
+                if self.gemini_client:
+                    response = self.gemini_client.models.generate_content(
+                        model=config.GEMINI_MODEL,
+                        contents=full_prompt,
+                    )
+                    text = (response.text or "").strip()
+                    if text:
+                        return text, f"gemini/{config.GEMINI_MODEL}"
+                elif self.legacy_gemini_model:
+                    response = self.legacy_gemini_model.generate_content(full_prompt)
+                    text = (getattr(response, "text", "") or "").strip()
+                    if text:
+                        return text, f"gemini/{config.GEMINI_MODEL}"
+            except Exception as e:
+                print(f"[RAG] Gemini error: {e}")
+
+        # 2. Try OpenRouter (with automatic free-model fallbacks if primary fails/rate-limits)
+        if config.OPENROUTER_API_KEY:
+            candidates = [config.OPENROUTER_MODEL]
+            for m in OPENROUTER_FALLBACK_MODELS:
+                if m not in candidates:
+                    candidates.append(m)
+
+            headers = {
+                "Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://gprec-ai-assistant.local",
+                "X-Title": "GPREC AI Student Assistant",
+            }
+            for model_name in candidates:
+                try:
+                    payload = {
+                        "model": model_name,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": 2048,
+                    }
+                    r = requests.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        timeout=40,
+                    )
+                    if r.status_code == 200:
+                        data = r.json()
+                        choices = data.get("choices") or []
+                        if choices:
+                            content = (choices[0].get("message", {}).get("content") or "").strip()
+                            if content:
+                                used_model = data.get("model") or model_name
+                                return content, f"openrouter/{used_model}"
+                    else:
+                        print(f"[RAG] OpenRouter {model_name} HTTP {r.status_code}: {r.text[:160]}")
+                except Exception as e:
+                    print(f"[RAG] OpenRouter {model_name} connection error: {e}")
+
+        return None, "offline-fallback"
+
+    def answer(
+        self,
+        query: str,
+        study_mode: bool = False,
+        subject: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
         t0 = time.perf_counter()
 
-        # 1. Authoritative Institutional & Procedural Knowledge Check
+        # 1. Authoritative Institutional & Procedural Knowledge Check (exact intent only)
         inst_match = lookup_institutional_knowledge(query)
         if inst_match and not study_mode:
             return {
@@ -146,16 +298,37 @@ class RAGEngine:
                 "llm_used": "Verified GPREC Knowledge Base"
             }
 
-        retrieved_chunks = self.retrieve(query, top_k=config.TOP_K)
+        # Use recent user message context for retrieval when handling short follow-ups
+        retrieval_query = query
+        if history and len(query.split()) <= 6:
+            prev_users = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
+            if prev_users:
+                retrieval_query = f"{prev_users[-1]} {query}"
 
-        # Build Context
+        is_college_q = self._is_college_query(retrieval_query, subject=subject)
+        retrieved_chunks = self.retrieve(retrieval_query, top_k=config.TOP_K) if is_college_q else []
+
+        # Build Context & Sources (only attach college sources when actually relevant)
         context_blocks = []
         sources = []
         seen_urls = set()
 
+        # Include verified college overview if query mentions GPREC / college / campus
+        q_lower = retrieval_query.lower()
+        if any(k in q_lower for k in ("gprec", "pulla reddy", "college", "campus", "branch", "department")):
+            ug_list = ", ".join(f"{b['code']} ({b['name']})" for b in BRANCHES_DATA["ug_branches"])
+            blocks_list = "\n".join(f"- {loc['title']}: {loc['block']} ({loc['maps_url']})" for loc in CAMPUS_LOCATIONS.values())
+            context_blocks.append(
+                f"--- GPREC Verified Institution Overview ---\n"
+                f"Name: {COLLEGE_OVERVIEW['name']}, Est. {COLLEGE_OVERVIEW['established']}, {COLLEGE_OVERVIEW['location']}\n"
+                f"Affiliation & Accreditation: {COLLEGE_OVERVIEW['affiliation']}; {COLLEGE_OVERVIEW['accreditation']}\n"
+                f"UG B.Tech Branches (9): {ug_list}\n"
+                f"Campus Blocks:\n{blocks_list}"
+            )
+
         # Check for matching official subject notes PDFs in knowledge base
         search_term = f"{subject} {query}" if subject else query
-        notes_matches = self.db.search_subject_notes(search_term, limit=5)
+        notes_matches = self.db.search_subject_notes(search_term, subject=subject, limit=5)
         if notes_matches:
             notes_lines = ["--- Official Subject Notes PDFs Available in College Records: ---"]
             for note in notes_matches:
@@ -166,93 +339,74 @@ class RAGEngine:
                 if dl_url not in seen_urls:
                     seen_urls.add(dl_url)
                     sources.append({
-                        "title": f"PDF: {note['course_title']} - Unit {note['unit_number']} ({note['filename']})",
+                        "title": f"PDF: {note['course_title']} - {note['filename']}",
                         "url": dl_url
                     })
             context_blocks.append("\n".join(notes_lines))
 
+        # Check relevant active college notices/circulars from SQLite
+        notice_matches = self.db.search_relevant_notices(retrieval_query, limit=4) if is_college_q else []
+        for n in notice_matches:
+            n_title = n.get("title") or "GPREC Notice"
+            n_url = n.get("url") or ""
+            n_date = n.get("date") or ""
+            n_body = n.get("content") or ""
+            context_blocks.append(f"--- Official Notice ({n_date}): {n_title} ({n_url}) ---\n{n_body}")
+            if n_url and n_url not in seen_urls:
+                seen_urls.add(n_url)
+                sources.append({"title": n_title, "url": n_url})
+
         for chunk in retrieved_chunks:
+            if chunk.get("similarity_score", 0.0) < 0.15:
+                continue
             title = chunk.get("title") or chunk.get("section") or "GPREC Document"
             url = chunk.get("source_url") or chunk.get("document_url") or ""
             content = chunk.get("content", "").strip()
 
             if content:
                 context_blocks.append(f"--- Document: {title} ({url}) ---\n{content}")
-            
+
             if url and url not in seen_urls:
                 seen_urls.add(url)
                 sources.append({"title": title, "url": url})
 
         context_text = "\n\n".join(context_blocks[:6])
+        system_prompt = self._build_system_prompt(study_mode=study_mode, subject=subject, context_text=context_text)
 
-        # Prompt Formulation
-        mode_instruction = (
-            "You are also serving in Study Mode: provide in-depth, structured academic explanations, "
-            "unit-wise concepts, and illustrative examples based on GPREC R20/R23 syllabus."
-            if study_mode else
-            "Answer clearly and concisely strictly based on the provided official college context."
-        )
+        # Build conversational messages array with recent history
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        if history:
+            for turn in history[-10:]:
+                role = (turn.get("role") or "").strip().lower()
+                content = (turn.get("content") or "").strip()
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": query})
 
-        prompt = f"""You are the official GPREC AI Student Assistant for G. Pulla Reddy Engineering College (Autonomous), Kurnool.
-{mode_instruction}
+        answer_text, llm_name = self._call_llm(messages, temperature=0.55 if study_mode else 0.7)
 
-STRICT ANTI-HALLUCINATION RULES:
-1. Base your answer strictly on the verified college documents below.
-2. If the context does not contain the answer, politely state that official college records do not specify this information and advise visiting the respective departmental office.
-3. Always cite official source titles or URLs when applicable.
-
-OFFICIAL COLLEGE CONTEXT:
-{context_text}
-
-STUDENT QUERY:
-{query}
-
-OFFICIAL GROUNDED RESPONSE:"""
-
-        # Generate response using LLM
-        answer_text = ""
-        llm_name = config.LLM_PROVIDER
-
-        # Fallback excerpt from top retrieved college documents
-        fallback_excerpt = (retrieved_chunks[0].get("content") if retrieved_chunks else "Official college records do not specify this information. Please visit the respective department office.")
-        if notes_matches:
-            notes_bullet_list = "\n".join([
-                f"- **Unit {n['unit_number']} ({n['title']})**: [{n['filename']}](/api/academics/notes/download/{n['id']})"
-                for n in notes_matches
-            ])
-            fallback_excerpt = f"### 📚 Official Subject Notes PDFs for {notes_matches[0]['course_title']}:\n\n{notes_bullet_list}\n\n*Click the unit links above or view the source chips below to download.*"
-        else:
-            fallback_excerpt = (retrieved_chunks[0].get("content") if retrieved_chunks else "Official college records do not specify this information. Please visit the respective department office.")
-
-        if config.LLM_PROVIDER == "gemini" and self.gemini_client:
-            try:
-                response = self.gemini_client.models.generate_content(model=config.GEMINI_MODEL, contents=prompt)
-                answer_text = response.text.strip()
-            except Exception as e:
-                print(f"[RAG] Gemini error: {e}. Falling back to top document.")
-                answer_text = f"{fallback_excerpt}"
-        elif config.OPENROUTER_API_KEY:
-            try:
-                headers = {
-                    "Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
-                    "Content-Type": "application/json"
-                }
-                payload = {
-                    "model": config.OPENROUTER_MODEL,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.2
-                }
-                r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload, timeout=15)
-                if r.status_code == 200:
-                    answer_text = r.json()["choices"][0]["message"]["content"].strip()
-                else:
-                    print(f"[RAG] OpenRouter HTTP {r.status_code}. Falling back to top document.")
-                    answer_text = f"{fallback_excerpt}"
-            except Exception as e:
-                print(f"[RAG] OpenRouter connection error: {e}. Falling back to top document.")
-                answer_text = f"{fallback_excerpt}"
-        else:
-            answer_text = fallback_excerpt
+        # Graceful offline fallback only if all LLM providers failed
+        if not answer_text:
+            if notes_matches:
+                notes_bullet_list = "\n".join([
+                    f"- **Unit {n['unit_number'] or 'All'} ({n['title']})**: [{n['filename']}](/api/academics/notes/download/{n['id']})"
+                    for n in notes_matches
+                ])
+                answer_text = (
+                    f"### 📚 Official Subject Notes for {notes_matches[0]['course_title']}\n\n"
+                    f"{notes_bullet_list}\n\n"
+                    "*Tap any link above or the source chips below to download.*"
+                )
+            elif notice_matches:
+                top_n = notice_matches[0]
+                answer_text = f"### 📢 {top_n['title']}\n\n{top_n['content']}"
+            elif retrieved_chunks:
+                answer_text = retrieved_chunks[0].get("content", "").strip()
+            else:
+                answer_text = (
+                    "I'm currently unable to reach the cloud AI model right now (offline or rate-limited). "
+                    "Please check your internet/API connection and try again in a moment — or browse **Academics**, **Notices**, and **Deadlines** directly!"
+                )
 
         latency = round(time.perf_counter() - t0, 3)
 
@@ -260,7 +414,7 @@ OFFICIAL GROUNDED RESPONSE:"""
             "query": query,
             "answer": answer_text,
             "sources": sources[:5],
-            "confidence": 0.95 if retrieved_chunks else 0.40,
+            "confidence": 0.95 if (sources or answer_text) else 0.50,
             "processing_time": latency,
             "study_mode": study_mode,
             "llm_used": llm_name

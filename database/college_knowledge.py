@@ -270,13 +270,23 @@ COMPONENT_PROCUREMENT_WORKFLOW = """### 🔬 GPREC Department Lab Component & Eq
 
 def lookup_institutional_knowledge(query: str) -> Optional[Dict[str, Any]]:
     """
-    Checks if a query matches an institutional knowledge topic and returns
-    an authoritative, grounded answer with official links.
+    Checks if a query explicitly asks about verified GPREC institutional topics
+    (lab procurement process, college internship NOC process, campus block directions,
+    or GPREC branches/programs) without hijacking general/technical questions.
     """
     q = query.lower().strip()
 
     # --- Query: Lab Component Procurement / Indent ---
-    if any(k in q for k in ["component", "procure", "requisition", "indent", "hardware", "lab equipment", "issue component", "take component"]):
+    is_procurement = (
+        re.search(r'\b(indent|requisition|procure|procurement|issue component|take component)\b', q)
+        or (
+            re.search(r'\b(lab equipment|hardware|components?)\b', q)
+            and any(k in q for k in ("process", "procedure", "approach", "issue", "borrow", "obtain", "gprec", "college", "lab tech", "store"))
+            and "components of" not in q
+            and "hardware of" not in q
+        )
+    )
+    if is_procurement:
         return {
             "answer": COMPONENT_PROCUREMENT_WORKFLOW,
             "sources": [
@@ -285,8 +295,12 @@ def lookup_institutional_knowledge(query: str) -> Optional[Dict[str, Any]]:
             ]
         }
 
-    # --- Query: Internships ---
-    if "internship" in q or "intern" in q or "noc" in q:
+    # --- Query: GPREC Internships / NOC Procedure ---
+    is_gprec_internship = (
+        re.search(r'\b(internship|internships|noc)\b', q)
+        and any(k in q for k in ("gprec", "college", "approach", "whom", "process", "procedure", "approval", "noc", "credit", "hod", "tpo", "permission", "certificate", "submit"))
+    )
+    if is_gprec_internship:
         return {
             "answer": INTERNSHIP_WORKFLOW,
             "sources": [
@@ -296,23 +310,31 @@ def lookup_institutional_knowledge(query: str) -> Optional[Dict[str, Any]]:
         }
 
     # --- Query: Location / Department Block Navigation ---
-    if any(k in q for k in ["where", "location", "find", "locate", "situated", "which block", "directions", "map"]):
+    has_location_intent = bool(
+        re.search(r'\b(where is|where are|where can i find|locate|location of|directions to|which block|campus map|situated)\b', q)
+        or (re.search(r'\b(map|directions|block)\b', q) and any(k in q for k in ("gprec", "college", "campus", "department", "dept", "library", "tpo", "hostel", "auditorium")))
+    )
+    if has_location_intent:
         target = None
-        for key in ["csm", "ece", "cse", "eee", "mech", "civil", "admin", "library", "tpo", "exam_cell", "auditorium"]:
-            if (
-                key in q or
-                (key == "csm" and ("ai" in q or "aiml" in q)) or
-                (key == "cse" and ("cst" in q or "csd" in q or "csbs" in q or "computer" in q)) or
-                (key == "mech" and "mechanical" in q) or
-                (key == "civil" and ("ce department" in q or "civil" in q)) or
-                (key == "eee" and "electrical" in q) or
-                (key == "library" and "book" in q) or
-                (key == "tpo" and "placement" in q)
-            ):
+        location_matchers = [
+            ("csm", r'\b(csm|ai\s*&\s*ml|aiml)\b'),
+            ("ece", r'\bece\b'),
+            ("cse", r'\b(cse|cst|csd|csbs)\b'),
+            ("eee", r'\beee\b'),
+            ("mech", r'\b(mech|mechanical)\b'),
+            ("civil", r'\b(civil|ce department)\b'),
+            ("library", r'\b(library|central library)\b'),
+            ("tpo", r'\b(tpo|placement cell|training and placement)\b'),
+            ("exam_cell", r'\b(exam cell|examination cell)\b'),
+            ("auditorium", r'\bauditorium\b'),
+            ("admin", r'\b(admin|principal|administrative)\b'),
+        ]
+        for key, pat in location_matchers:
+            if re.search(pat, q):
                 target = CAMPUS_LOCATIONS.get(key)
                 break
 
-        if not target and ("department" in q or "block" in q or "campus" in q):
+        if not target and re.search(r'\b(department|block|campus|gprec)\b', q):
             target = CAMPUS_LOCATIONS["admin"]
 
         if target:
@@ -332,15 +354,12 @@ def lookup_institutional_knowledge(query: str) -> Optional[Dict[str, Any]]:
                 ]
             }
 
-    # --- Query: Branches / Academic Programs ---
-    if (
-        "branch" in q or "how many branches" in q or "all branches" in q or
-        "available branches" in q or "list branches" in q or "courses offered" in q or
-        "b.tech branches" in q or "m.tech branches" in q or "specializations" in q or
-        "how many departments" in q or "list departments" in q or "what branches" in q or
-        "which branches" in q or "all departments" in q
-    ):
-        # Build Markdown table of branches
+    # --- Query: GPREC Branches / Academic Programs ---
+    is_branches_query = bool(
+        re.search(r'\b(how many|all|available|list|what|which)\s+(b\.?tech\s+|m\.?tech\s+|ug\s+|pg\s+)?(branches|departments|courses offered|specializations)\b', q)
+        or (re.search(r'\bbranches\b', q) and any(k in q for k in ("gprec", "college", "b.tech", "btech", "m.tech", "mtech", "engineering")))
+    )
+    if is_branches_query:
         ug_rows = "\n".join([
             f"| **{b['code']}** | {b['name']} | {b['degree']} | {b['duration']} | {b['intake']} |"
             for b in BRANCHES_DATA["ug_branches"]

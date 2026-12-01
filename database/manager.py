@@ -6,6 +6,68 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 import config
 
+try:
+    from populate_curriculum import TIMETABLE_VERIFIED_SEMS, CURRICULUM
+except ImportError:
+    TIMETABLE_VERIFIED_SEMS = {
+        ("CE", 3), ("CE", 5), ("CE", 7),
+        ("CSE", 3), ("CSE", 5), ("CSE", 7),
+        ("CSM", 3), ("CSM", 5), ("CSM", 7),
+        ("ECE", 3), ("ECE", 5), ("ECE", 7),
+        ("EEE", 3), ("EEE", 5), ("EEE", 7),
+        ("ME", 3), ("ME", 5), ("ME", 7),
+    }
+    CURRICULUM = {}
+
+# Canonical mapping between course titles/acronyms and subject_notes.course_title
+NOTE_COURSE_ALIASES = {
+    "emf": "ELECTROMAGNETIC FIELD THEORY (EMF)",
+    "electromagnetic field": "ELECTROMAGNETIC FIELD THEORY (EMF)",
+    "electromagnetic fields": "ELECTROMAGNETIC FIELD THEORY (EMF)",
+    "electromagnetic field theory": "ELECTROMAGNETIC FIELD THEORY (EMF)",
+    "uhv": "UNIVERSAL HUMAN VALUES",
+    "universal human values": "UNIVERSAL HUMAN VALUES",
+    "ac": "ANALOG CIRCUITS (AC)",
+    "analog circuits": "ANALOG CIRCUITS (AC)",
+    "analog electronic circuits": "ANALOG CIRCUITS (AC)",
+    "cse": "CONTROL SYSTEMS ENGINEERING (CSE)",
+    "control systems": "CONTROL SYSTEMS ENGINEERING (CSE)",
+    "control systems engineering": "CONTROL SYSTEMS ENGINEERING (CSE)",
+    "ism": "INDUCTION AND SYNCHRONOUS MACHINES (ISM)",
+    "induction and synchronous machines": "INDUCTION AND SYNCHRONOUS MACHINES (ISM)",
+    "ac machines and synchronous systems": "INDUCTION AND SYNCHRONOUS MACHINES (ISM)",
+    "ac machines synchronous systems": "INDUCTION AND SYNCHRONOUS MACHINES (ISM)",
+    "ipp": "INTRODUCTION TO PYTHON PROGRAMMING (IPP)",
+    "introduction to python programming": "INTRODUCTION TO PYTHON PROGRAMMING (IPP)",
+    "python programming": "INTRODUCTION TO PYTHON PROGRAMMING (IPP)",
+    "iqm": "INTRODUCTION TO QUANTUM MECHANICS (IQM)",
+    "iqta": "INTRODUCTION TO QUANTUM MECHANICS (IQM)",
+    "introduction to quantum technologies and applications": "INTRODUCTION TO QUANTUM MECHANICS (IQM)",
+    "introduction to quantum mechanics": "INTRODUCTION TO QUANTUM MECHANICS (IQM)",
+    "ps2": "POWER SYSTEMS - II (PS-II)",
+    "ps-ii": "POWER SYSTEMS - II (PS-II)",
+    "ps-2": "POWER SYSTEMS - II (PS-II)",
+    "power systems-ii": "POWER SYSTEMS - II (PS-II)",
+    "power systems ii": "POWER SYSTEMS - II (PS-II)",
+    "power systems - ii": "POWER SYSTEMS - II (PS-II)",
+    "power systems 2": "POWER SYSTEMS - II (PS-II)",
+    "emi": "ELECTRICAL MEASUREMENTS AND INSTRUMENTATION (EMI)",
+    "electrical measurements and instrumentation": "ELECTRICAL MEASUREMENTS AND INSTRUMENTATION (EMI)",
+    "electrical measuring instruments": "ELECTRICAL MEASUREMENTS AND INSTRUMENTATION (EMI)",
+    "sgp": "SWITCHGEAR AND PROTECTION (SGP)",
+    "switchgear and protection": "SWITCHGEAR AND PROTECTION (SGP)",
+    "switchgear and power system protection": "SWITCHGEAR AND PROTECTION (SGP)",
+    "edsp": "ELEMENTS OF DIGITAL SIGNAL PROCESSING (EDSP)",
+    "elements of digital signal processing": "ELEMENTS OF DIGITAL SIGNAL PROCESSING (EDSP)",
+    "ms": "MANAGEMENT SCIENCE (MS)",
+    "management science": "MANAGEMENT SCIENCE (MS)",
+    "psoc": "POWER SYSTEM OPERATION AND CONTROL (PSOC)",
+    "power system operation and control": "POWER SYSTEM OPERATION AND CONTROL (PSOC)",
+    "power systems operation and control": "POWER SYSTEM OPERATION AND CONTROL (PSOC)",
+    "uee": "UTILIZATION OF ELECTRICAL ENERGY (UEE)",
+    "utilization of electrical energy": "UTILIZATION OF ELECTRICAL ENERGY (UEE)",
+}
+
 class DatabaseManager:
     def __init__(self, db_path: Optional[Path] = None):
         self.db_path = db_path or config.DB_PATH
@@ -81,60 +143,117 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    @staticmethod
+    def _normalize_course_text(text: str) -> str:
+        t = (text or "").lower().replace("&", " and ")
+        t = re.sub(r'\((?:pe-[ivx0-9]+|mc-[ivx0-9]+|sec|ac|p|soc)\)', ' ', t)
+        t = re.sub(r'\([^)]*\)', ' ', t)
+        t = re.sub(r'[^a-z0-9]+', ' ', t).strip()
+        return t
+
+    @classmethod
+    def _resolve_note_course_title(cls, course_title: str) -> Optional[str]:
+        raw = (course_title or "").strip()
+        if not raw:
+            return None
+        lower = raw.lower().replace("&", " and ")
+        # 1. Check acronyms in parentheses first
+        for acr in re.findall(r'\(([^)]+)\)', raw):
+            a_key = acr.strip().lower()
+            if a_key in NOTE_COURSE_ALIASES:
+                return NOTE_COURSE_ALIASES[a_key]
+        # 2. Check normalized text
+        norm = cls._normalize_course_text(raw)
+        if norm in NOTE_COURSE_ALIASES:
+            return NOTE_COURSE_ALIASES[norm]
+        for key, canonical in NOTE_COURSE_ALIASES.items():
+            if len(key) >= 4 and (key in norm or key in lower):
+                return canonical
+        return None
+
+    def _find_notes_rows(
+        self,
+        cursor: sqlite3.Cursor,
+        course_title: str,
+        branch: Optional[str] = None,
+        semester: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        b_norm = branch.strip().upper() if branch else None
+        # Only EEE has uploaded departmental notes in subject_notes
+        if b_norm and b_norm not in ("EEE", "ALL"):
+            return []
+
+        canonical = self._resolve_note_course_title(course_title)
+        if canonical:
+            sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, filepath, file_size, file_type, category FROM subject_notes WHERE UPPER(course_title) = ?"
+            params: List[Any] = [canonical.upper()]
+            if semester is not None:
+                sql += " AND semester = ?"
+                params.append(semester)
+            sql += " ORDER BY COALESCE(unit_number, 99) ASC, id ASC"
+            cursor.execute(sql, params)
+            rows = [dict(r) for r in cursor.fetchall()]
+            if rows:
+                return rows
+
+        clean_title = self._normalize_course_text(course_title)
+        if not clean_title:
+            return []
+        sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, filepath, file_size, file_type, category FROM subject_notes WHERE 1=1"
+        params = []
+        if semester is not None:
+            sql += " AND semester = ?"
+            params.append(semester)
+        sql += " ORDER BY COALESCE(unit_number, 99) ASC, id ASC"
+        cursor.execute(sql, params)
+        all_rows = [dict(r) for r in cursor.fetchall()]
+        matched = []
+        for r in all_rows:
+            r_norm = self._normalize_course_text(r.get("course_title") or "")
+            if clean_title == r_norm or (len(clean_title) >= 6 and (clean_title in r_norm or r_norm in clean_title)):
+                matched.append(r)
+        return matched
+
     def get_subjects(self, branch: Optional[str] = None, semester: Optional[int] = None) -> List[Dict[str, Any]]:
         conn = self.get_connection()
         try:
             cursor = conn.cursor()
             b_norm = branch.strip().upper() if branch else None
 
-            # 1. Fetch from timetable_subjects (has faculty info)
+            # 1. Fetch from timetable_subjects (authoritative for timetable-verified semesters)
             tt_query = "SELECT course_code, subject_name, branch, semester, faculty FROM timetable_subjects WHERE 1=1"
-            tt_params = []
+            tt_params: List[Any] = []
             if b_norm and b_norm != "ALL":
                 tt_query += " AND UPPER(branch) = ?"
                 tt_params.append(b_norm)
             if semester is not None:
                 tt_query += " AND semester = ?"
                 tt_params.append(semester)
+            tt_query += " ORDER BY id ASC"
             cursor.execute(tt_query, tt_params)
             tt_rows = [dict(r) for r in cursor.fetchall()]
 
-            # 2. Fetch from syllabus table (all branches, all semesters, has official document_url)
-            syl_query = """
-                SELECT DISTINCT course_code, course_title, branch, semester, regulation, category, document_url
-                FROM syllabus
-                WHERE 1=1
-            """
-            syl_params = []
-            if b_norm and b_norm != "ALL":
-                if semester in (1, 2) and b_norm != "COMMON":
-                    syl_query += " AND (UPPER(branch) = ? OR UPPER(branch) = 'COMMON')"
-                    syl_params.append(b_norm)
-                else:
-                    syl_query += " AND UPPER(branch) = ?"
-                    syl_params.append(b_norm)
-            if semester is not None:
-                syl_query += " AND semester = ?"
-                syl_params.append(semester)
+            # Lookup category/credits metadata from CURRICULUM if available
+            meta_lookup: Dict[str, Dict[str, str]] = {}
+            if b_norm and semester is not None and b_norm in CURRICULUM and semester in CURRICULUM[b_norm]:
+                for c_code, c_title, c_cat, c_credits, _ in CURRICULUM[b_norm][semester]:
+                    meta_lookup[c_code.upper()] = {"category": c_cat, "credits": c_credits}
+                    meta_lookup[c_title.upper()] = {"category": c_cat, "credits": c_credits}
 
-            cursor.execute(syl_query, syl_params)
-            syl_rows = [dict(r) for r in cursor.fetchall()]
+            # For timetable-verified (branch, semester) pairs (3, 5, 7 of CE, CSE, CSM, ECE, EEE, ME),
+            # return strictly the official timetable subjects without merging old/extra syllabus rows.
+            is_verified_tt = bool(b_norm and semester is not None and (b_norm, semester) in TIMETABLE_VERIFIED_SEMS)
 
-            # 3. Fetch from subject_notes counts
-            notes_query = "SELECT course_title, count(*) as count FROM subject_notes GROUP BY course_title"
-            cursor.execute(notes_query)
-            notes_counts = {r["course_title"].upper(): r["count"] for r in cursor.fetchall()}
-
-            # Build unified subject map
             unified: Dict[str, Dict[str, Any]] = {}
 
-            # First add timetable rows
             for r in tt_rows:
                 code = (r.get("course_code") or "").strip().upper()
                 name = (r.get("subject_name") or "").strip()
                 clean_name = re.sub(r'\(.*?\)', '', name).strip().upper()
-                key = code if code else clean_name
+                key = f"{code}_{clean_name}" if is_verified_tt else (code if code else clean_name)
 
+                meta = meta_lookup.get(name.upper()) or meta_lookup.get(code) or {}
+                safe_q = urllib.parse.quote(name)
                 unified[key] = {
                     "course_code": r.get("course_code") or "",
                     "subject_name": name,
@@ -142,124 +261,134 @@ class DatabaseManager:
                     "semester": r.get("semester") or semester,
                     "faculty": r.get("faculty") or "GPREC Department Faculty",
                     "regulation": "R23",
-                    "syllabus_url": "",
+                    "category": meta.get("category") or ("Laboratory" if "(P)" in name.upper() or "LAB" in name.upper() else "Core Theory"),
+                    "credits": meta.get("credits") or "3",
+                    "syllabus_url": f"/api/academics/syllabus/download?course_title={safe_q}",
                     "notes_count": 0,
                     "has_notes": False,
-                    "has_syllabus": False,
+                    "has_syllabus": True,
                 }
 
-            # Then merge/add syllabus rows
-            for s in syl_rows:
-                code = (s.get("course_code") or "").strip().upper()
-                name = (s.get("course_title") or "").strip()
-                if not name or len(name) < 3 or name.lower().startswith("elective") or name.lower().startswith("open elective"):
-                    continue
-                clean_name = re.sub(r'\(.*?\)', '', name).strip().upper()
-                key = code if code else clean_name
+            if not is_verified_tt:
+                # 2. Fetch from syllabus table for remaining semesters
+                syl_query = """
+                    SELECT DISTINCT course_code, course_title, branch, semester, regulation, category, document_url
+                    FROM syllabus
+                    WHERE 1=1
+                """
+                syl_params: List[Any] = []
+                if b_norm and b_norm != "ALL":
+                    if semester in (1, 2) and b_norm != "COMMON":
+                        syl_query += " AND (UPPER(branch) = ? OR UPPER(branch) = 'COMMON')"
+                        syl_params.append(b_norm)
+                    else:
+                        syl_query += " AND UPPER(branch) = ?"
+                        syl_params.append(b_norm)
+                if semester is not None:
+                    syl_query += " AND semester = ?"
+                    syl_params.append(semester)
 
-                reg = s.get("regulation") or "R23"
-                if reg.isdigit() and len(reg) == 4:
-                    reg = f"R{reg[2:]}"
+                cursor.execute(syl_query, syl_params)
+                syl_rows = [dict(r) for r in cursor.fetchall()]
 
-                doc_url = s.get("document_url") or ""
-
-                if key in unified:
-                    if doc_url:
-                        unified[key]["syllabus_url"] = doc_url
-                        unified[key]["has_syllabus"] = True
-                    if reg:
-                        unified[key]["regulation"] = reg
-                else:
-                    unified[key] = {
-                        "course_code": s.get("course_code") or "",
-                        "subject_name": name,
-                        "branch": s.get("branch") or (b_norm or "COMMON"),
-                        "semester": s.get("semester") or semester,
-                        "faculty": "GPREC Department Faculty",
-                        "regulation": reg,
-                        "syllabus_url": doc_url,
-                        "notes_count": 0,
-                        "has_notes": False,
-                        "has_syllabus": bool(doc_url),
-                    }
-
-            # Enrich with subject_notes count with accurate course alignment
-            for key, subj in unified.items():
-                s_name = subj["subject_name"].upper()
-                clean_s = re.sub(r'\(.*?\)', '', s_name).strip()
-                is_lab = "(P)" in s_name or "LAB" in s_name
-                matched_count = 0
-                tokens_s = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_s).split() if len(w) > 2)
-
-                for n_title, cnt in notes_counts.items():
-                    n_is_lab = "(P)" in n_title or "LAB" in n_title
-                    # Do not cross theory notes with labs
-                    if is_lab != n_is_lab:
+                for s in syl_rows:
+                    code = (s.get("course_code") or "").strip().upper()
+                    name = (s.get("course_title") or "").strip()
+                    if not name or len(name) < 3 or name.lower().startswith("elective") or name.lower().startswith("open elective"):
                         continue
-                    clean_n = re.sub(r'\(.*?\)', '', n_title).strip()
-                    tokens_n = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_n).split() if len(w) > 2)
-                    if tokens_s and tokens_n:
-                        if tokens_s == tokens_n or (len(tokens_s.intersection(tokens_n)) >= min(len(tokens_s), len(tokens_n)) - 1 and len(tokens_s.intersection(tokens_n)) >= 2):
-                            matched_count += cnt
-                        elif subj["course_code"] and subj["course_code"] in n_title:
-                            matched_count += cnt
-                subj["notes_count"] = matched_count
-                subj["has_notes"] = matched_count > 0
+                    clean_name = re.sub(r'\(.*?\)', '', name).strip().upper()
+                    key = code if code else clean_name
 
-            # Include any remaining subjects from subject_notes without duplicating
-            sn_query = "SELECT DISTINCT course_title, branch, semester FROM subject_notes WHERE 1=1"
-            sn_params = []
-            if b_norm and b_norm != "ALL":
-                sn_query += " AND UPPER(branch) = ?"
-                sn_params.append(b_norm)
-            if semester is not None:
-                sn_query += " AND semester = ?"
-                sn_params.append(semester)
-            cursor.execute(sn_query, sn_params)
-            for sn_row in cursor.fetchall():
-                sn = dict(sn_row)
-                sn_title = sn["course_title"].strip()
-                clean_sn = re.sub(r'\(.*?\)', '', sn_title).strip().upper()
-                tokens_sn = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_sn).split() if len(w) > 2)
+                    reg = s.get("regulation") or "R23"
+                    if reg.isdigit() and len(reg) == 4:
+                        reg = f"R{reg[2:]}"
 
-                # Check if already present in unified values
-                already_exists = False
-                for item in unified.values():
-                    clean_item = re.sub(r'\(.*?\)', '', item["subject_name"]).strip().upper()
-                    tokens_item = set(w for w in re.sub(r'[^A-Z0-9]', ' ', clean_item).split() if len(w) > 2)
-                    if tokens_sn and tokens_item:
-                        overlap = len(tokens_sn.intersection(tokens_item))
-                        if overlap >= 2 or overlap == min(len(tokens_sn), len(tokens_item)):
-                            already_exists = True
-                            break
+                    doc_url = s.get("document_url") or ""
 
-                if not already_exists:
-                    cnt = notes_counts.get(sn_title.upper(), 0)
-                    unified[clean_sn] = {
-                        "course_code": "",
-                        "subject_name": sn_title,
-                        "branch": sn.get("branch") or (b_norm or "COMMON"),
-                        "semester": sn.get("semester") or semester,
-                        "faculty": "GPREC Department Faculty",
-                        "regulation": "R20/R23",
-                        "syllabus_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(sn_title)}",
-                        "notes_count": cnt,
-                        "has_notes": True,
-                        "has_syllabus": True,
-                    }
+                    if key in unified:
+                        if doc_url:
+                            unified[key]["syllabus_url"] = doc_url
+                            unified[key]["has_syllabus"] = True
+                        if reg:
+                            unified[key]["regulation"] = reg
+                    else:
+                        unified[key] = {
+                            "course_code": s.get("course_code") or "",
+                            "subject_name": name,
+                            "branch": s.get("branch") or (b_norm or "COMMON"),
+                            "semester": s.get("semester") or semester,
+                            "faculty": "GPREC Department Faculty",
+                            "regulation": reg,
+                            "syllabus_url": doc_url,
+                            "notes_count": 0,
+                            "has_notes": False,
+                            "has_syllabus": bool(doc_url),
+                        }
+
+            # Enrich with accurate subject_notes counts (strictly scoped by branch & semester)
+            for key, subj in unified.items():
+                matched_notes = self._find_notes_rows(
+                    cursor,
+                    subj["subject_name"],
+                    branch=subj.get("branch") or b_norm,
+                    semester=subj.get("semester") or semester,
+                )
+                subj["notes_count"] = len(matched_notes)
+                subj["has_notes"] = len(matched_notes) > 0
+
+            if not is_verified_tt:
+                # Include any remaining subjects from subject_notes for remaining semesters
+                notes_query = "SELECT course_title, branch, semester, count(*) as count FROM subject_notes WHERE 1=1"
+                sn_params: List[Any] = []
+                if b_norm and b_norm != "ALL":
+                    notes_query += " AND UPPER(branch) = ?"
+                    sn_params.append(b_norm)
+                if semester is not None:
+                    notes_query += " AND semester = ?"
+                    sn_params.append(semester)
+                notes_query += " GROUP BY course_title, branch, semester"
+                cursor.execute(notes_query, sn_params)
+                for sn_row in cursor.fetchall():
+                    sn = dict(sn_row)
+                    sn_title = sn["course_title"].strip()
+                    canonical_sn = self._resolve_note_course_title(sn_title) or sn_title.upper()
+                    already_exists = any(
+                        self._resolve_note_course_title(item["subject_name"]) == canonical_sn
+                        or item["subject_name"].strip().upper() == sn_title.upper()
+                        for item in unified.values()
+                    )
+                    if not already_exists:
+                        unified[sn_title.upper()] = {
+                            "course_code": "",
+                            "subject_name": sn_title,
+                            "branch": sn.get("branch") or (b_norm or "COMMON"),
+                            "semester": sn.get("semester") or semester,
+                            "faculty": "GPREC Department Faculty",
+                            "regulation": "R20/R23",
+                            "syllabus_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(sn_title)}",
+                            "notes_count": sn["count"],
+                            "has_notes": True,
+                            "has_syllabus": True,
+                        }
 
             result_list = list(unified.values())
-            result_list.sort(key=lambda x: (x.get("course_code") or "ZZZ", x.get("subject_name", "")))
+            if not is_verified_tt:
+                result_list.sort(key=lambda x: (x.get("course_code") or "ZZZ", x.get("subject_name", "")))
             return result_list
         finally:
             conn.close()
 
-    def get_units_for_subject(self, course_title: str) -> List[Dict[str, Any]]:
+    def get_units_for_subject(
+        self,
+        course_title: str,
+        branch: Optional[str] = None,
+        semester: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         conn = self.get_connection()
         try:
             cursor = conn.cursor()
 
-            acronym_match = re.findall(r'\(([A-Za-z0-9]+)\)', course_title)
+            acronym_match = re.findall(r'\(([A-Za-z0-9\-&]+)\)', course_title)
             acronym = acronym_match[0] if acronym_match else ""
 
             clean_title = course_title.split('(')[0].strip()
@@ -281,17 +410,8 @@ class DatabaseManager:
             )
             syllabus_rows = [dict(r) for r in cursor.fetchall()]
 
-            # Query subject_notes for any uploaded faculty notes
-            cursor.execute(
-                """
-                SELECT id, title, filename, unit_number, file_size
-                FROM subject_notes
-                WHERE course_title LIKE ? OR (length(?) > 1 AND course_title LIKE ?)
-                ORDER BY unit_number ASC, id ASC
-                """,
-                (f"%{clean_title}%", acronym, f"%{acronym}%")
-            )
-            note_rows = [dict(r) for r in cursor.fetchall()]
+            # Query subject_notes using canonical alias & normalized matcher
+            note_rows = self._find_notes_rows(cursor, course_title, branch=branch, semester=semester)
 
             # Deduplicate syllabus units by unit_number
             if syllabus_rows:
@@ -301,12 +421,12 @@ class DatabaseManager:
                     u_num = row.get("unit_number")
                     if u_num not in seen_units:
                         seen_units.add(u_num)
-                        # Attach notes matching this unit or course-level notes
                         matching_notes = [
                             {
                                 "id": n["id"],
                                 "title": n["title"],
                                 "filename": n["filename"],
+                                "unit_number": n.get("unit_number"),
                                 "file_size": n["file_size"],
                                 "download_url": f"/api/academics/notes/download/{n['id']}"
                             }
@@ -314,32 +434,40 @@ class DatabaseManager:
                             if n.get("unit_number") == u_num or n.get("unit_number") is None
                         ]
                         row["notes"] = matching_notes
+                        row["all_notes"] = [
+                            {
+                                "id": n["id"],
+                                "title": n["title"],
+                                "filename": n["filename"],
+                                "unit_number": n.get("unit_number"),
+                                "file_size": n["file_size"],
+                                "download_url": f"/api/academics/notes/download/{n['id']}"
+                            }
+                            for n in note_rows
+                        ]
                         safe_title = urllib.parse.quote(course_title)
-                        if matching_notes:
+                        unit_specific = [m for m in matching_notes if m.get("unit_number") == u_num]
+                        if unit_specific:
+                            row["download_url"] = unit_specific[0]["download_url"]
+                            row["has_notes"] = True
+                        elif matching_notes:
                             row["download_url"] = matching_notes[0]["download_url"]
                             row["has_notes"] = True
                         else:
-                            # Dynamic PDF generator route for subjects without uploaded faculty notes
                             row["download_url"] = f"/api/academics/notes/generate-pdf?course_title={safe_title}&unit_number={u_num}"
                             row["has_notes"] = True
-                        # Always route syllabus PDF through the backend download endpoint to guarantee delivery without 404s
                         row["syllabus_pdf_url"] = f"/api/academics/syllabus/download?course_title={safe_title}"
                         unique_units.append(row)
                 return sorted(unique_units, key=lambda x: (x.get("unit_number") or 0))
 
-            # 2. Fallback to subject_notes
-            cursor.execute(
-                "SELECT * FROM subject_notes WHERE course_title LIKE ? ORDER BY unit_number ASC",
-                (f"%{clean_title}%",)
-            )
-            raw_notes = [dict(r) for r in cursor.fetchall()]
+            # 2. Fallback directly to matched subject_notes
             fallback_units = []
-            for n in raw_notes:
+            for n in note_rows:
                 u_num = n.get("unit_number") or 1
                 fallback_units.append({
                     "unit_number": u_num,
                     "unit_title": n.get("title", f"Unit {u_num}"),
-                    "topics": n.get("description") or f"Topics covered in {n.get('title')}",
+                    "topics": f"Official GPREC Department Notes: {n.get('filename')}",
                     "textbooks": "",
                     "document_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
                     "syllabus_pdf_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
@@ -349,9 +477,18 @@ class DatabaseManager:
                         "id": n["id"],
                         "title": n["title"],
                         "filename": n["filename"],
+                        "unit_number": n.get("unit_number"),
                         "file_size": n["file_size"],
                         "download_url": f"/api/academics/notes/download/{n['id']}"
-                    }]
+                    }],
+                    "all_notes": [{
+                        "id": x["id"],
+                        "title": x["title"],
+                        "filename": x["filename"],
+                        "unit_number": x.get("unit_number"),
+                        "file_size": x["file_size"],
+                        "download_url": f"/api/academics/notes/download/{x['id']}"
+                    } for x in note_rows]
                 })
             return fallback_units
         finally:
@@ -366,23 +503,25 @@ class DatabaseManager:
         conn = self.get_connection()
         try:
             cursor = conn.cursor()
+            if subject and subject.strip():
+                matched = self._find_notes_rows(cursor, subject, branch=branch, semester=semester)
+                for item in matched:
+                    item["download_url"] = f"/api/academics/notes/download/{item['id']}"
+                return matched
+
             query = """
                 SELECT id, branch, semester, course_title, unit_number, title, filename, file_size, file_type, category, created_at
                 FROM subject_notes
                 WHERE 1=1
             """
-            params = []
+            params: List[Any] = []
             if branch and branch.upper() != "ALL":
                 query += " AND UPPER(branch) = ?"
                 params.append(branch.upper())
             if semester is not None:
                 query += " AND semester = ?"
                 params.append(semester)
-            if subject and subject.strip():
-                clean_subj = subject.split('(')[0].strip()
-                query += " AND course_title LIKE ?"
-                params.append(f"%{clean_subj}%")
-            query += " ORDER BY branch, semester, course_title, unit_number ASC, id ASC"
+            query += " ORDER BY branch, semester, course_title, COALESCE(unit_number, 99) ASC, id ASC"
             cursor.execute(query, params)
             notes = []
             for r in cursor.fetchall():
@@ -416,19 +555,16 @@ class DatabaseManager:
 
             # If an explicit subject is chosen, search directly for that course
             if subject and subject.strip():
-                clean_subj = subject.split('(')[0].strip()
-                cursor.execute(
-                    "SELECT * FROM subject_notes WHERE course_title LIKE ? ORDER BY unit_number ASC LIMIT ?",
-                    (f"%{clean_subj}%", limit)
-                )
-                notes = [dict(r) for r in cursor.fetchall()]
+                notes = self._find_notes_rows(cursor, subject)[:limit]
                 if notes:
                     return notes
 
             # Known official courses with downloadable notes
+            q_lower = query.lower()
+            asks_for_notes = any(w in q_lower for w in ('note', 'notes', 'pdf', 'unit', 'syllabus', 'material', 'question paper', 'model paper', 'download'))
             course_map = {
                 'emf': 'ELECTROMAGNETIC FIELD THEORY',
-                'electromagnetic': 'ELECTROMAGNETIC FIELD THEORY',
+                'electromagnetic field': 'ELECTROMAGNETIC FIELD THEORY',
                 'uhv': 'UNIVERSAL HUMAN VALUES',
                 'human values': 'UNIVERSAL HUMAN VALUES',
                 'analog circuits': 'ANALOG CIRCUITS',
@@ -436,26 +572,32 @@ class DatabaseManager:
                 'induction and synchronous': 'INDUCTION AND SYNCHRONOUS MACHINES',
                 'synchronous machines': 'INDUCTION AND SYNCHRONOUS MACHINES',
                 'ism': 'INDUCTION AND SYNCHRONOUS MACHINES',
-                'python': 'INTRODUCTION TO PYTHON PROGRAMMING',
                 'ipp': 'INTRODUCTION TO PYTHON PROGRAMMING',
+                'quantum technologies': 'INTRODUCTION TO QUANTUM MECHANICS',
                 'quantum mechanics': 'INTRODUCTION TO QUANTUM MECHANICS',
                 'iqm': 'INTRODUCTION TO QUANTUM MECHANICS',
-                'power systems': 'POWER SYSTEMS',
-                'power system': 'POWER SYSTEMS',
-                'ps-ii': 'POWER SYSTEMS',
+                'iqta': 'INTRODUCTION TO QUANTUM MECHANICS',
+                'power systems-ii': 'POWER SYSTEMS - II',
+                'power systems ii': 'POWER SYSTEMS - II',
+                'power systems 2': 'POWER SYSTEMS - II',
+                'ps2': 'POWER SYSTEMS - II',
+                'ps-ii': 'POWER SYSTEMS - II',
                 'electrical measurements': 'ELECTRICAL MEASUREMENTS AND INSTRUMENTATION',
                 'emi': 'ELECTRICAL MEASUREMENTS AND INSTRUMENTATION',
                 'switchgear': 'SWITCHGEAR AND PROTECTION',
                 'sgp': 'SWITCHGEAR AND PROTECTION',
                 'digital signal processing': 'ELEMENTS OF DIGITAL SIGNAL PROCESSING',
-                'dsp': 'ELEMENTS OF DIGITAL SIGNAL PROCESSING',
                 'edsp': 'ELEMENTS OF DIGITAL SIGNAL PROCESSING',
-                'management science': 'MANAGEMENT SCIENCE',
                 'psoc': 'POWER SYSTEM OPERATION AND CONTROL',
+                'power system operation': 'POWER SYSTEM OPERATION AND CONTROL',
                 'uee': 'UTILIZATION OF ELECTRICAL ENERGY',
+                'utilization of electrical energy': 'UTILIZATION OF ELECTRICAL ENERGY',
             }
-
-            q_lower = query.lower()
+            if asks_for_notes:
+                course_map['python'] = 'INTRODUCTION TO PYTHON PROGRAMMING'
+                course_map['management science'] = 'MANAGEMENT SCIENCE'
+                course_map['dsp'] = 'ELEMENTS OF DIGITAL SIGNAL PROCESSING'
+                course_map['power systems'] = 'POWER SYSTEMS'
             matched_course = None
             for key, cname in course_map.items():
                 pattern = r'\b' + re.escape(key) + r'\b'
