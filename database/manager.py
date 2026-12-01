@@ -171,6 +171,21 @@ class DatabaseManager:
                 return canonical
         return None
 
+    @staticmethod
+    def _serialize_note(row: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalize a subject_notes record with Google Drive view/preview/download URLs."""
+        item = dict(row)
+        fid = (item.get("drive_file_id") or "").strip()
+        if fid:
+            item["drive_file_id"] = fid
+            item["drive_preview_url"] = f"https://drive.google.com/file/d/{fid}/preview"
+            item["drive_view_url"] = f"https://drive.google.com/file/d/{fid}/view?usp=sharing"
+            item["drive_download_url"] = f"https://drive.google.com/uc?export=download&id={fid}"
+            item["download_url"] = item["drive_view_url"]
+        else:
+            item["download_url"] = f"/api/academics/notes/download/{item['id']}"
+        return item
+
     def _find_notes_rows(
         self,
         cursor: sqlite3.Cursor,
@@ -185,21 +200,21 @@ class DatabaseManager:
 
         canonical = self._resolve_note_course_title(course_title)
         if canonical:
-            sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, filepath, file_size, file_type, category FROM subject_notes WHERE UPPER(course_title) = ?"
+            sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, file_size, file_type, category, drive_file_id FROM subject_notes WHERE UPPER(course_title) = ?"
             params: List[Any] = [canonical.upper()]
             if semester is not None:
                 sql += " AND semester = ?"
                 params.append(semester)
             sql += " ORDER BY COALESCE(unit_number, 99) ASC, id ASC"
             cursor.execute(sql, params)
-            rows = [dict(r) for r in cursor.fetchall()]
+            rows = [self._serialize_note(dict(r)) for r in cursor.fetchall()]
             if rows:
                 return rows
 
         clean_title = self._normalize_course_text(course_title)
         if not clean_title:
             return []
-        sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, filepath, file_size, file_type, category FROM subject_notes WHERE 1=1"
+        sql = "SELECT id, branch, semester, course_title, unit_number, title, filename, file_size, file_type, category, drive_file_id FROM subject_notes WHERE 1=1"
         params = []
         if semester is not None:
             sql += " AND semester = ?"
@@ -211,7 +226,7 @@ class DatabaseManager:
         for r in all_rows:
             r_norm = self._normalize_course_text(r.get("course_title") or "")
             if clean_title == r_norm or (len(clean_title) >= 6 and (clean_title in r_norm or r_norm in clean_title)):
-                matched.append(r)
+                matched.append(self._serialize_note(r))
         return matched
 
     def get_subjects(self, branch: Optional[str] = None, semester: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -422,29 +437,12 @@ class DatabaseManager:
                     if u_num not in seen_units:
                         seen_units.add(u_num)
                         matching_notes = [
-                            {
-                                "id": n["id"],
-                                "title": n["title"],
-                                "filename": n["filename"],
-                                "unit_number": n.get("unit_number"),
-                                "file_size": n["file_size"],
-                                "download_url": f"/api/academics/notes/download/{n['id']}"
-                            }
+                            n
                             for n in note_rows
                             if n.get("unit_number") == u_num or n.get("unit_number") is None
                         ]
                         row["notes"] = matching_notes
-                        row["all_notes"] = [
-                            {
-                                "id": n["id"],
-                                "title": n["title"],
-                                "filename": n["filename"],
-                                "unit_number": n.get("unit_number"),
-                                "file_size": n["file_size"],
-                                "download_url": f"/api/academics/notes/download/{n['id']}"
-                            }
-                            for n in note_rows
-                        ]
+                        row["all_notes"] = note_rows
                         safe_title = urllib.parse.quote(course_title)
                         unit_specific = [m for m in matching_notes if m.get("unit_number") == u_num]
                         if unit_specific:
@@ -471,24 +469,14 @@ class DatabaseManager:
                     "textbooks": "",
                     "document_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
                     "syllabus_pdf_url": f"/api/academics/syllabus/download?course_title={urllib.parse.quote(clean_title)}",
-                    "download_url": f"/api/academics/notes/download/{n['id']}",
+                    "download_url": n["download_url"],
+                    "drive_file_id": n.get("drive_file_id"),
+                    "drive_preview_url": n.get("drive_preview_url"),
+                    "drive_view_url": n.get("drive_view_url"),
+                    "drive_download_url": n.get("drive_download_url"),
                     "has_notes": True,
-                    "notes": [{
-                        "id": n["id"],
-                        "title": n["title"],
-                        "filename": n["filename"],
-                        "unit_number": n.get("unit_number"),
-                        "file_size": n["file_size"],
-                        "download_url": f"/api/academics/notes/download/{n['id']}"
-                    }],
-                    "all_notes": [{
-                        "id": x["id"],
-                        "title": x["title"],
-                        "filename": x["filename"],
-                        "unit_number": x.get("unit_number"),
-                        "file_size": x["file_size"],
-                        "download_url": f"/api/academics/notes/download/{x['id']}"
-                    } for x in note_rows]
+                    "notes": [n],
+                    "all_notes": note_rows,
                 })
             return fallback_units
         finally:
@@ -504,13 +492,10 @@ class DatabaseManager:
         try:
             cursor = conn.cursor()
             if subject and subject.strip():
-                matched = self._find_notes_rows(cursor, subject, branch=branch, semester=semester)
-                for item in matched:
-                    item["download_url"] = f"/api/academics/notes/download/{item['id']}"
-                return matched
+                return self._find_notes_rows(cursor, subject, branch=branch, semester=semester)
 
             query = """
-                SELECT id, branch, semester, course_title, unit_number, title, filename, file_size, file_type, category, created_at
+                SELECT id, branch, semester, course_title, unit_number, title, filename, file_size, file_type, category, drive_file_id, created_at
                 FROM subject_notes
                 WHERE 1=1
             """
@@ -523,12 +508,7 @@ class DatabaseManager:
                 params.append(semester)
             query += " ORDER BY branch, semester, course_title, COALESCE(unit_number, 99) ASC, id ASC"
             cursor.execute(query, params)
-            notes = []
-            for r in cursor.fetchall():
-                item = dict(r)
-                item["download_url"] = f"/api/academics/notes/download/{item['id']}"
-                notes.append(item)
-            return notes
+            return [self._serialize_note(dict(r)) for r in cursor.fetchall()]
         finally:
             conn.close()
 

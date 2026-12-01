@@ -270,6 +270,12 @@ def download_note(note_id: int):
                 break
 
     if not full_path.exists():
+        drive_id = (note.get("drive_file_id") or "").strip()
+        if drive_id:
+            return RedirectResponse(
+                url=f"https://drive.google.com/uc?export=download&id={drive_id}",
+                status_code=307,
+            )
         raise HTTPException(status_code=404, detail="Note file not found on disk.")
 
     filename = note.get("filename") or full_path.name or f"GPREC_Note_{note_id}.pdf"
